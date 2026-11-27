@@ -101,7 +101,6 @@ dependencies {
     implementation(project(":core:parser"))
     implementation(project(":core:map"))
     implementation(project(":map:google"))
-    implementation(project(":map:mapbox"))
     implementation(project(":map:arcgis"))
 
     implementation(libs.androidx.core.ktx)

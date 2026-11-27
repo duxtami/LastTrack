@@ -77,7 +77,7 @@
                 <data android:pathPattern=".*\\.geojson" />
             </intent-filter>
 
-            <!-- Open Google Maps links directly in LasTrack -->
+            <!-- Open Google Maps links directly in LastTrack -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

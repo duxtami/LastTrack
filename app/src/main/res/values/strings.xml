@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LasTrack</string>
+    <string name="app_name">LastTrack</string>
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
@@ -15,7 +15,7 @@
 
     <!-- Home -->
     <string name="hero_title">Your tracks. Your maps.</string>
-    <string name="hero_subtitle">Import, explore and visualize your routes.</string>
+    <string name="hero_subtitle">Explore rich maps, live places and GPX/KML routes.</string>
     <string name="import_route">Import Route</string>
     <string name="supported_formats">GPX • KML • KMZ</string>
     <string name="recent_routes">Recent Routes</string>
@@ -100,44 +100,40 @@
     <string name="map_provider">Map provider</string>
     <string name="provider_osm">OpenStreetMap</string>
     <string name="provider_google">Google Maps</string>
-    <string name="provider_mapbox">Mapbox</string>
     <string name="provider_arcgis">ArcGIS</string>
-    <string name="provider_maplibre">MapLibre</string>
-    <string name="provider_geoapify">Geoapify</string>
-    <string name="provider_osm_requirement">an internet connection (no API key needed)</string>
-    <string name="provider_google_requirement">an internet connection (HD satellite &amp; dark mode)</string>
-    <string name="provider_mapbox_requirement">an internet connection (Satellite Hybrid)</string>
-    <string name="provider_arcgis_requirement">an internet connection (ArcGIS Satellite Hybrid)</string>
-    <string name="provider_maplibre_requirement">an internet connection (Liberty, Topo &amp; CyclOSM)</string>
-    <string name="provider_geoapify_requirement">an internet connection (OSM Bright &amp; Dark Matter)</string>
+    <string name="provider_osm_requirement">Dark Matter HD tiles (Fast OSM dark mode)</string>
+    <string name="provider_google_requirement">Official Google Maps HD tiles, Dark, Satellite &amp; Terrain</string>
+    <string name="provider_arcgis_requirement">Official Esri Satellite Hybrid with roads &amp; places</string>
     <string name="availability_ready">Ready</string>
     <string name="availability_not_configured">Not configured</string>
     <string name="availability_unavailable">Unavailable</string>
     <string name="provider_not_configured_title">%1$s isn\'t configured</string>
-    <string name="provider_not_configured_message">Map rendering arrives in a later release and needs %1$s. Until then your routes, statistics and files work fully without a map.</string>
+    <string name="provider_not_configured_message">Map rendering requires %1$s. Until then your routes, statistics and files work fully without a map.</string>
     <string name="map_pending_route">“%1$s” will open here once a map provider is configured.</string>
     <string name="switch_to_osm">Switch to OpenStreetMap (Ready)</string>
     <string name="fit_route">Fit to route</string>
-    <string name="basemap_select">Select style</string>
+    <string name="basemap_select">Map style</string>
     <string name="no_route_loaded_title">Explore Map</string>
     <string name="no_route_loaded_hint">Pan and zoom freely. Select a route from Routes tab to view its GPS path.</string>
 
     <!-- Settings -->
     <string name="settings_appearance">Appearance</string>
-    <string name="settings_maps">Maps</string>
-    <string name="settings_routes">Routes</string>
-    <string name="settings_storage">Storage</string>
-    <string name="settings_about">About</string>
-    <string name="setting_theme">Theme</string>
-    <string name="theme_system">System default</string>
+    <string name="settings_maps">Maps &amp; Places</string>
+    <string name="settings_routes">Routes &amp; Import</string>
+    <string name="settings_storage">Storage &amp; Backup</string>
+    <string name="settings_about">About LastTrack</string>
+    <string name="setting_theme">App theme</string>
+    <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="setting_dynamic_color">Dynamic color</string>
-    <string name="setting_dynamic_color_desc">Use colors from your wallpaper (Android 12+)</string>
-    <string name="setting_amoled">AMOLED mode</string>
-    <string name="setting_amoled_desc">Pure black backgrounds in dark theme</string>
+    <string name="setting_dynamic_color_desc">Match colors to your wallpaper (Android 12+)</string>
+    <string name="setting_amoled">AMOLED pure black</string>
+    <string name="setting_amoled_desc">True black backgrounds in dark mode</string>
     <string name="setting_default_provider">Default map provider</string>
-    <string name="setting_default_basemap">Default basemap</string>
+    <string name="setting_default_basemap">Map style</string>
+    <string name="setting_show_map_places">Live places &amp; POI details</string>
+    <string name="setting_show_map_places_desc">Show real place names, categories and details on the map</string>
     <string name="setting_auto_fit">Auto-fit route</string>
     <string name="setting_auto_fit_desc">Zoom the map to show the whole route</string>
     <string name="setting_start_end">Start and end markers</string>
@@ -159,9 +155,9 @@
     <string name="storage_local_only_desc">Original files are kept so exports lose nothing. Nothing is uploaded.</string>
     <string name="about_version">Version %1$s</string>
     <string name="about_privacy">Privacy</string>
-    <string name="about_privacy_text">LastTrack works offline. It has no accounts, no ads and no analytics, and it does not request internet access. Imported files and routes stay on your device until you export or share them.</string>
+    <string name="about_privacy_text">LastTrack stores all routes, tracks, and saved places locally on your device with no accounts, no ads, and no analytics. Network requests are only used for loading map tiles and searching real places via OpenStreetMap / Google Maps.</string>
     <string name="about_licenses">Open-source libraries</string>
-    <string name="about_licenses_text">LastTrack is built with Kotlin, kotlinx.coroutines, Jetpack Compose, Material 3, AndroidX (Navigation, Lifecycle, Room, DataStore) and Dagger Hilt. These libraries are released under the Apache License 2.0.</string>
+    <string name="about_licenses_text">LastTrack is built with Kotlin, kotlinx.coroutines, Jetpack Compose, Material 3 Expressive, Google Sans Flex, osmdroid, AndroidX (Navigation, Lifecycle, Room, DataStore) and Dagger Hilt under Apache License 2.0.</string>
 
     <!-- Saved Places & Coordinates -->
     <string name="search_places_hint">Search saved places…</string>

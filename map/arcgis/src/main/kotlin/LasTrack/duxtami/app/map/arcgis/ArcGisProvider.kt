@@ -15,6 +15,6 @@ class ArcGisProvider : MapProvider {
     override val availability: MapAvailability = MapAvailability.Ready
 
     override val basemaps: List<BasemapStyle> = listOf(
-        BasemapStyle("default", "ArcGIS Satellite Hybrid"),
+        BasemapStyle("default", "Satellite Hybrid (Esri)"),
     )
 }

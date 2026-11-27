@@ -9,14 +9,19 @@ import LasTrack.duxtami.app.core.model.DEFAULT_BASEMAP_ID
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.GeoRoute
 import LasTrack.duxtami.app.core.model.MapProviderId
+import LasTrack.duxtami.app.core.model.PlaceCategory
 import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.RouteSummary
+import LasTrack.duxtami.app.core.model.SavedPlace
+import LasTrack.duxtami.app.core.model.SavedPlacesRepository
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,7 +37,7 @@ data class ProviderOption(val id: MapProviderId, val availability: MapAvailabili
 
 data class MapsUiState(
     val providers: List<ProviderOption> = emptyList(),
-    val selected: MapProviderId = MapProviderId.OPEN_STREET_MAP,
+    val selected: MapProviderId = MapProviderId.GOOGLE_MAPS,
     val selectedAvailability: MapAvailability = MapAvailability.Unavailable("loading"),
     val basemap: BasemapStyle? = null,
     val availableBasemaps: List<BasemapStyle> = emptyList(),
@@ -44,6 +49,9 @@ data class MapsUiState(
     val recordedPoints: List<GeoPoint> = emptyList(),
     val parkedBike: ParkedBikeReminder? = null,
     val currentLocation: GeoPoint? = null,
+    val nearbyPois: List<MapPoi> = emptyList(),
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    val isLoadingPois: Boolean = false,
 )
 
 @HiltViewModel
@@ -52,19 +60,22 @@ class MapsViewModel @Inject constructor(
     private val registry: MapProviderRegistry,
     private val preferences: PreferencesRepository,
     private val repository: RouteRepository,
-    private val savedPlacesRepository: LasTrack.duxtami.app.core.model.SavedPlacesRepository,
+    private val savedPlacesRepository: SavedPlacesRepository,
     val recordingManager: TrackRecordingManager,
 ) : ViewModel() {
     private val routeId: String? = savedStateHandle["routeId"]
-    private val activeRouteDismissed = MutableStateFlow<Boolean>(false)
+    private val activeRouteDismissed = MutableStateFlow(false)
+    private val nearbyPoisState = MutableStateFlow<List<MapPoi>>(emptyList())
+    private val isLoadingPoisState = MutableStateFlow(false)
+    private var poiFetchJob: Job? = null
 
     private val routeFlow: Flow<RouteSummary?> = combine(
-        routeId?.let { repository.observeRoute(it) } ?: flowOf<RouteSummary?>(null),
+        routeId?.let { repository.observeRoute(it) } ?: flowOf(null),
         activeRouteDismissed,
     ) { route: RouteSummary?, dismissed: Boolean -> if (dismissed) null else route }
 
     private val geometryFlow: Flow<RouteGeometry?> = combine(
-        flow<RouteGeometry?> {
+        flow {
             if (routeId != null) {
                 emit(repository.getRoutePoints(routeId))
             } else {
@@ -74,13 +85,19 @@ class MapsViewModel @Inject constructor(
         activeRouteDismissed,
     ) { geom: RouteGeometry?, dismissed: Boolean -> if (dismissed) null else geom }
 
-private data class RecordStateBundle(
-    val status: RecordingStatus,
-    val stats: RecordingStats,
-    val recPoints: List<GeoPoint>,
-    val parkedBike: ParkedBikeReminder?,
-    val curLoc: GeoPoint?,
-)
+    private data class RecordStateBundle(
+        val status: RecordingStatus,
+        val stats: RecordingStats,
+        val recPoints: List<GeoPoint>,
+        val parkedBike: ParkedBikeReminder?,
+        val curLoc: GeoPoint?,
+    )
+
+    private data class PoiStateBundle(
+        val pois: List<MapPoi>,
+        val saved: List<SavedPlace>,
+        val loading: Boolean,
+    )
 
     private val baseMapFlow = combine(preferences.preferences, routeFlow, geometryFlow) { prefs, route, geometry ->
         val provider: MapProvider? = registry.get(prefs.mapProvider)
@@ -106,13 +123,24 @@ private data class RecordStateBundle(
         RecordStateBundle(status, stats, recPoints, parkedBike, curLoc)
     }
 
-    val uiState: StateFlow<MapsUiState> = combine(baseMapFlow, recordingStateFlow) { base, rec ->
+    private val poiBundleFlow = combine(
+        nearbyPoisState,
+        savedPlacesRepository.observeAll(),
+        isLoadingPoisState,
+    ) { pois, saved, loading ->
+        PoiStateBundle(pois, saved, loading)
+    }
+
+    val uiState: StateFlow<MapsUiState> = combine(baseMapFlow, recordingStateFlow, poiBundleFlow) { base, rec, poi ->
         base.copy(
             recordingStatus = rec.status,
             recordingStats = rec.stats,
             recordedPoints = rec.recPoints,
             parkedBike = rec.parkedBike,
             currentLocation = rec.curLoc,
+            nearbyPois = if (base.preferences.showMapPlaces) poi.pois else emptyList(),
+            savedPlaces = poi.saved,
+            isLoadingPois = poi.loading,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapsUiState())
 
@@ -125,6 +153,41 @@ private data class RecordStateBundle(
     fun selectBasemap(id: String) {
         viewModelScope.launch {
             preferences.update { it.copy(basemapId = id) }
+        }
+    }
+
+    fun toggleShowMapPlaces() {
+        viewModelScope.launch {
+            preferences.update { it.copy(showMapPlaces = !it.showMapPlaces) }
+        }
+    }
+
+    fun refreshVisiblePois(
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        zoom: Double,
+        showPlaces: Boolean,
+    ) {
+        if (!showPlaces || zoom < 14.2) {
+            poiFetchJob?.cancel()
+            isLoadingPoisState.value = false
+            if (!showPlaces && nearbyPoisState.value.isNotEmpty()) {
+                nearbyPoisState.value = emptyList()
+            } else if (zoom < 13.5 && nearbyPoisState.value.isNotEmpty()) {
+                nearbyPoisState.value = emptyList()
+            }
+            return
+        }
+
+        poiFetchJob?.cancel()
+        poiFetchJob = viewModelScope.launch {
+            delay(500)
+            isLoadingPoisState.value = true
+            val pois = PlaceSearchManager.fetchNearbyPois(south, west, north, east)
+            nearbyPoisState.value = pois
+            isLoadingPoisState.value = false
         }
     }
 
@@ -152,12 +215,12 @@ private data class RecordStateBundle(
         name: String,
         latitude: Double,
         longitude: Double,
-        category: LasTrack.duxtami.app.core.model.PlaceCategory = LasTrack.duxtami.app.core.model.PlaceCategory.FAVORITE,
+        category: PlaceCategory = PlaceCategory.FAVORITE,
         description: String? = null,
     ) {
         viewModelScope.launch {
             savedPlacesRepository.savePlace(
-                LasTrack.duxtami.app.core.model.SavedPlace(
+                SavedPlace(
                     id = java.util.UUID.randomUUID().toString(),
                     name = name.trim().ifEmpty { "Saved Location" },
                     latitude = latitude,

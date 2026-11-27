@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.Flow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-enum class MapProviderId { OPEN_STREET_MAP, GOOGLE_MAPS, MAPBOX, ARCGIS, MAPLIBRE, GEOAPIFY }
+enum class MapProviderId { GOOGLE_MAPS, OPEN_STREET_MAP, ARCGIS }
 
 enum class RouteLineStyle { SOLID, DASHED }
 
@@ -16,8 +16,9 @@ data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val amoled: Boolean = false,
-    val mapProvider: MapProviderId = MapProviderId.OPEN_STREET_MAP,
+    val mapProvider: MapProviderId = MapProviderId.GOOGLE_MAPS,
     val basemapId: String = DEFAULT_BASEMAP_ID,
+    val showMapPlaces: Boolean = true,
     val autoFitRoute: Boolean = true,
     val showStartEndMarkers: Boolean = true,
     val showWaypoints: Boolean = true,

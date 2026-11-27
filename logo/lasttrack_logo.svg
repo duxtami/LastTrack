@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="globeClip">
+      <circle cx="256" cy="256" r="240" />
+    </clipPath>
+    <linearGradient id="riverGrad" x1="0.2" y1="0.95" x2="0.8" y2="0.05">
+      <stop offset="0%" stop-color="#145EEB" />
+      <stop offset="46%" stop-color="#2E86FF" />
+      <stop offset="52%" stop-color="#D9EEFF" />
+      <stop offset="100%" stop-color="#E7F6FF" />
+    </linearGradient>
+    <linearGradient id="hillRightGrad" x1="0.3" y1="0.8" x2="1" y2="0.1">
+      <stop offset="0%" stop-color="#1F6344" />
+      <stop offset="65%" stop-color="#2E8654" />
+      <stop offset="100%" stop-color="#5CE375" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#globeClip)">
+    <!-- Deep Forest Terrain Base -->
+    <rect x="0" y="0" width="512" height="512" fill="#0B2E26" />
+
+    <!-- Upper-left deep ridge -->
+    <path d="M0,0 L355,0 C315,75 265,118 195,148 C135,174 68,180 0,205 Z" fill="#134235" />
+
+    <!-- Mid-left contoured hill -->
+    <path d="M0,185 C85,155 152,195 235,172 C295,156 355,105 420,45 L512,45 L512,280 C410,275 315,248 215,222 C135,202 65,205 0,222 Z" fill="#1A5440" />
+
+    <!-- Right lush terrain & bright sunlit mint ridge -->
+    <path d="M295,0 L512,0 L512,350 C435,338 360,305 292,262 C280,192 318,125 362,65 C342,40 318,18 295,0 Z" fill="url(#hillRightGrad)" />
+    <path d="M352,22 C412,34 468,78 512,135 L512,202 C465,172 415,152 385,112 C368,88 360,55 352,22 Z" fill="#63EC7D" />
+
+    <!-- Lower-right deep shadow & emerald contour -->
+    <path d="M285,310 C362,332 440,315 512,265 L512,512 L250,512 C258,425 268,365 285,310 Z" fill="#144939" />
+    <path d="M360,342 C418,342 468,318 512,285 L512,495 C445,495 392,462 372,418 C355,382 355,358 360,342 Z" fill="#1F6248" />
+    <path d="M405,365 C448,358 485,340 512,315 L512,460 C465,455 432,430 416,396 C408,380 406,372 405,365 Z" fill="#0B2D24" />
+
+    <!-- Subtle contour trail lines -->
+    <path d="M18,215 C95,186 142,208 168,262 C138,262 85,295 22,348" fill="none" stroke="#368757" stroke-width="8" stroke-linecap="round" />
+    <path d="M168,262 C192,248 228,238 265,240" fill="none" stroke="#368757" stroke-width="7" stroke-linecap="round" />
+    <path d="M332,338 C382,362 435,385 490,408" fill="none" stroke="#368757" stroke-width="7" stroke-linecap="round" />
+    <path d="M448,205 C468,188 488,166 502,148" fill="none" stroke="#4DC473" stroke-width="7" stroke-linecap="round" />
+
+    <!-- Sweeping S-Curve Track Ribbon (Ice Top + Cobalt Blue Foreground) -->
+    <path d="M385,18 C342,42 358,74 398,105 C432,132 396,170 302,186 C206,202 212,242 272,265 C342,292 315,342 262,386 C238,415 245,465 268,512 L52,512 C32,442 62,368 162,322 C248,282 288,255 248,235 C208,215 215,172 288,154 C362,135 385,112 360,86 C332,58 345,28 385,18 Z" fill="#DBF0FE" />
+
+    <!-- Vibrant Cobalt Track Segment (Foreground) -->
+    <path d="M58,412 C112,350 202,310 264,272 C292,256 322,266 332,294 C344,328 308,364 282,402 C264,432 272,475 292,512 L52,512 C42,475 42,440 58,412 Z" fill="#145DF0" />
+
+    <!-- Bright Azure Track Highlight Edge -->
+    <path d="M276,274 C312,280 326,314 294,358 C264,398 258,454 276,512 L296,512 C278,456 286,404 316,362 C348,318 332,276 288,266 Z" fill="#4CA4FF" />
+
+    <!-- Crisp Ice Navigation Arrowhead -->
+    <path d="M268,314 C279,308 291,318 286,331 L248,434 C242,448 223,448 216,435 L196,401 L148,395 C134,393 130,375 142,367 Z" fill="#E6F4FF" />
+  </g>
+</svg>

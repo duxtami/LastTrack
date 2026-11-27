@@ -19,8 +19,8 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LasTrack"
+rootProject.name = "LastTrack"
 
 include(":app")
 include(":core:model", ":core:parser", ":core:data", ":core:map")
-include(":map:google", ":map:mapbox", ":map:arcgis")
+include(":map:google", ":map:arcgis")

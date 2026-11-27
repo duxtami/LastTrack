@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package LasTrack.duxtami.app.ui.maps
 
@@ -10,18 +10,25 @@ import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.PlaceCategory
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteLineStyle
+import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.core.parser.GeoMath
 import LasTrack.duxtami.app.ui.common.Formatters
 import LasTrack.duxtami.app.ui.common.GoogleMapsLauncher
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
-import android.location.LocationManager
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,9 +36,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,11 +45,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,37 +60,48 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Accessible
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -121,7 +138,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint as OsmGeoPoint
 import org.osmdroid.views.MapView
@@ -129,8 +151,10 @@ import org.osmdroid.views.overlay.FolderOverlay
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.views.overlay.ScaleBarOverlay
 import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.views.overlay.compass.CompassOverlay
+import org.osmdroid.views.overlay.compass.InternalCompassOrientationProvider
 import org.osmdroid.views.overlay.gestures.RotationGestureOverlay
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
@@ -139,24 +163,18 @@ import java.util.Locale
 @Composable
 fun providerName(id: MapProviderId): String = stringResource(
     when (id) {
-        MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm
         MapProviderId.GOOGLE_MAPS -> R.string.provider_google
-        MapProviderId.MAPBOX -> R.string.provider_mapbox
+        MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm
         MapProviderId.ARCGIS -> R.string.provider_arcgis
-        MapProviderId.MAPLIBRE -> R.string.provider_maplibre
-        MapProviderId.GEOAPIFY -> R.string.provider_geoapify
     },
 )
 
 @Composable
 fun providerRequirement(id: MapProviderId): String = stringResource(
     when (id) {
-        MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm_requirement
         MapProviderId.GOOGLE_MAPS -> R.string.provider_google_requirement
-        MapProviderId.MAPBOX -> R.string.provider_mapbox_requirement
+        MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm_requirement
         MapProviderId.ARCGIS -> R.string.provider_arcgis_requirement
-        MapProviderId.MAPLIBRE -> R.string.provider_maplibre_requirement
-        MapProviderId.GEOAPIFY -> R.string.provider_geoapify_requirement
     },
 )
 
@@ -174,6 +192,15 @@ data class SelectedMapPlace(
     val longitude: Double,
     val title: String,
     val address: String,
+    val categoryLabel: String? = null,
+    val suggestedCategory: PlaceCategory = PlaceCategory.FAVORITE,
+    val phone: String? = null,
+    val website: String? = null,
+    val openingHours: String? = null,
+    val cuisine: String? = null,
+    val operatorName: String? = null,
+    val wheelchair: String? = null,
+    val isLoading: Boolean = false,
 )
 
 @Composable
@@ -190,29 +217,46 @@ fun MapsScreen(
     var activeMapView by remember { mutableStateOf<MapView?>(null) }
     var locationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
 
-    // Dialog states for recording and bike parking
     var showSaveDialog by remember { mutableStateOf(false) }
     var showParkBikeDialog by remember { mutableStateOf(false) }
     var trackNameInput by remember { mutableStateOf("") }
     var trackDescInput by remember { mutableStateOf("") }
     var bikeNoteInput by remember { mutableStateOf("Parked Bike") }
 
-    // Search and selected place states
     var showSearchDialog by remember { mutableStateOf(false) }
     var selectedPlace by remember { mutableStateOf<SelectedMapPlace?>(null) }
 
-    // If navigated from Saved Places with target coordinates, auto-center and select
     LaunchedEffect(targetLat, targetLon, activeMapView) {
         if (targetLat != null && targetLon != null) {
-            selectedPlace = SelectedMapPlace(targetLat, targetLon, targetTitle ?: "Selected Location", "")
+            selectedPlace = SelectedMapPlace(
+                latitude = targetLat,
+                longitude = targetLon,
+                title = targetTitle ?: "Selected Location",
+                address = String.format(Locale.US, "%.5f, %.5f", targetLat, targetLon),
+                isLoading = true,
+            )
             activeMapView?.controller?.let { ctrl ->
                 ctrl.animateTo(OsmGeoPoint(targetLat, targetLon))
                 ctrl.setZoom(17.5)
             }
+            val details = PlaceSearchManager.reverseGeocode(targetLat, targetLon)
+            selectedPlace = SelectedMapPlace(
+                latitude = targetLat,
+                longitude = targetLon,
+                title = targetTitle ?: details.name,
+                address = details.address,
+                categoryLabel = details.categoryLabel,
+                suggestedCategory = details.suggestedCategory,
+                phone = details.phone,
+                website = details.website,
+                openingHours = details.openingHours,
+                cuisine = details.cuisine,
+                operatorName = details.operatorName,
+                wheelchair = details.wheelchair,
+            )
         }
     }
 
-    // Handle system back: if route is loaded or place is selected, clear it
     BackHandler(enabled = state.route != null || selectedPlace != null) {
         if (selectedPlace != null) {
             selectedPlace = null
@@ -232,7 +276,6 @@ fun MapsScreen(
         }
     }
 
-    // Check location permission on enter
     LaunchedEffect(Unit) {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -284,7 +327,6 @@ fun MapsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (state.selectedAvailability is MapAvailability.Ready) {
-            // Interactive Ready Map with multi-touch rotation, zoom, live location, and click-to-select
             LiveMapView(
                 modifier = Modifier.fillMaxSize(),
                 provider = state.selected,
@@ -292,119 +334,236 @@ fun MapsScreen(
                 geometry = state.routeGeometry,
                 recordedPoints = state.recordedPoints,
                 parkedBike = state.parkedBike,
+                nearbyPois = state.nearbyPois,
+                savedPlaces = state.savedPlaces,
                 selectedPlace = selectedPlace,
                 preferences = state.preferences,
                 onMapCreated = { activeMapView = it },
                 onLocationOverlayCreated = { locationOverlayRef = it },
+                onViewportChanged = { box, zoom ->
+                    viewModel.refreshVisiblePois(
+                        south = box.latSouth,
+                        west = box.lonWest,
+                        north = box.latNorth,
+                        east = box.lonEast,
+                        zoom = zoom,
+                        showPlaces = state.preferences.showMapPlaces,
+                    )
+                },
+                onPoiClicked = { poi ->
+                    selectedPlace = SelectedMapPlace(
+                        latitude = poi.latitude,
+                        longitude = poi.longitude,
+                        title = poi.name,
+                        address = poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
+                        categoryLabel = poi.categoryLabel,
+                        suggestedCategory = poi.suggestedCategory,
+                        phone = poi.phone,
+                        website = poi.website,
+                        openingHours = poi.openingHours,
+                        cuisine = poi.cuisine,
+                        operatorName = poi.operatorName,
+                        wheelchair = poi.wheelchair,
+                    )
+                    if (poi.address == null) {
+                        scope.launch {
+                            val details = PlaceSearchManager.reverseGeocode(poi.latitude, poi.longitude)
+                            if (selectedPlace?.latitude == poi.latitude && selectedPlace?.longitude == poi.longitude) {
+                                selectedPlace = selectedPlace?.copy(address = details.address)
+                            }
+                        }
+                    }
+                },
+                onSavedPlaceClicked = { place ->
+                    selectedPlace = SelectedMapPlace(
+                        latitude = place.latitude,
+                        longitude = place.longitude,
+                        title = place.name,
+                        address = place.description?.takeIf { it.isNotBlank() }
+                            ?: String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
+                        categoryLabel = place.displayCategory,
+                        suggestedCategory = place.category,
+                    )
+                },
                 onMapClicked = { lat, lon ->
                     val defaultTitle = String.format(Locale.US, "%.5f, %.5f", lat, lon)
-                    selectedPlace = SelectedMapPlace(lat, lon, defaultTitle, "Fetching address…")
+                    selectedPlace = SelectedMapPlace(
+                        latitude = lat,
+                        longitude = lon,
+                        title = defaultTitle,
+                        address = "Looking up real place details…",
+                        isLoading = true,
+                    )
                     scope.launch {
                         val details = PlaceSearchManager.reverseGeocode(lat, lon)
-                        selectedPlace = SelectedMapPlace(lat, lon, details.name, details.address)
+                        selectedPlace = SelectedMapPlace(
+                            latitude = lat,
+                            longitude = lon,
+                            title = details.name,
+                            address = details.address,
+                            categoryLabel = details.categoryLabel,
+                            suggestedCategory = details.suggestedCategory,
+                            phone = details.phone,
+                            website = details.website,
+                            openingHours = details.openingHours,
+                            cuisine = details.cuisine,
+                            operatorName = details.operatorName,
+                            wheelchair = details.wheelchair,
+                            isLoading = false,
+                        )
                     }
                 },
             )
 
-            // --- Top Floating Header Bar ---
-            // Left: Provider & Basemap Pill (flex weight to prevent overlap)
-            // Right: Open in Google Maps Icon + Search Icon (with ideal spacing and dedicated surfaces)
-            Row(
+            // --- Top Expressive Map Controls Bar ---
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Provider & Basemap Pill (Clean, whole pill is clickable, cannot overlap right buttons)
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                    shadowElevation = 5.dp,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clickable { showProviders = true }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Layers,
-                            contentDescription = "Map Style",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "${providerName(state.selected)} · ${state.basemap?.name ?: "Default"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // Top Right Action Buttons: Open in Google Maps + Search (No overlaps, ideal distance)
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // Open in Google Maps Button (Available on all selected maps)
+                    // Provider & Style Pill
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                        shadowElevation = 5.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 10.dp),
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (state.route != null) {
-                                    GoogleMapsLauncher.openRoute(context, state.route!!.name, state.routeGeometry)
-                                } else {
-                                    val center = activeMapView?.mapCenter
-                                    val lat = center?.latitude ?: 20.5937
-                                    val lon = center?.longitude ?: 78.9629
-                                    GoogleMapsLauncher.openCoordinates(context, lat, lon, "Location")
-                                }
-                            },
-                            modifier = Modifier.size(42.dp),
+                        Row(
+                            modifier = Modifier
+                                .clickable { showProviders = true }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = stringResource(R.string.action_open_google_maps),
+                                Icons.Filled.Layers,
+                                contentDescription = "Map Style",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "${providerName(state.selected)} · ${state.basemap?.name ?: "Default"}",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
-                    // Search Button (Search any place)
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                        shadowElevation = 5.dp,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
-                            onClick = { showSearchDialog = true },
-                            modifier = Modifier.size(42.dp),
+                        // Live Places Toggle Pill
+                        Surface(
+                            shape = CircleShape,
+                            color = if (state.preferences.showMapPlaces) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
+                            },
+                            shadowElevation = 6.dp,
                         ) {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = "Search places",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clickable {
+                                        viewModel.toggleShowMapPlaces()
+                                        val box = activeMapView?.boundingBox
+                                        val z = activeMapView?.zoomLevelDouble ?: 5.0
+                                        if (box != null && !state.preferences.showMapPlaces) {
+                                            viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, z, true)
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (state.isLoadingPois) {
+                                    LoadingIndicator(modifier = Modifier.size(16.dp))
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Storefront,
+                                        contentDescription = "Live Places",
+                                        tint = if (state.preferences.showMapPlaces) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "Places",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (state.preferences.showMapPlaces) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+
+                        // Open in Official Google Maps
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                            shadowElevation = 6.dp,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (state.route != null) {
+                                        GoogleMapsLauncher.openRoute(context, state.route!!.name, state.routeGeometry)
+                                    } else {
+                                        val center = activeMapView?.mapCenter
+                                        val lat = center?.latitude ?: 20.5937
+                                        val lon = center?.longitude ?: 78.9629
+                                        GoogleMapsLauncher.openCoordinates(context, lat, lon, "Location")
+                                    }
+                                },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = stringResource(R.string.action_open_google_maps),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        // Search Places
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                            shadowElevation = 6.dp,
+                        ) {
+                            IconButton(
+                                onClick = { showSearchDialog = true },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = "Search places",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // --- Live Tracking Stats Pill (MBCompass Style) ---
             LiveTrackingStats(
                 distanceMeters = state.recordingStats.distanceMeters,
                 durationMillis = state.recordingStats.durationMillis,
@@ -414,12 +573,11 @@ fun MapsScreen(
                     .padding(top = if (state.route != null) 124.dp else 64.dp),
             )
 
-            // --- Top Loaded Route Chip / Dismiss Bar (if viewing an imported route) ---
             state.route?.let { route ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.95f),
-                    shadowElevation = 4.dp,
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                    shadowElevation = 5.dp,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
@@ -436,7 +594,6 @@ fun MapsScreen(
                             Text(
                                 text = route.name,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -453,10 +610,9 @@ fun MapsScreen(
                 }
             }
 
-            // --- Floating Parked Bike Reminder Banner (if set) ---
             state.parkedBike?.let { bike ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
                     shadowElevation = 6.dp,
                     modifier = Modifier
@@ -486,7 +642,7 @@ fun MapsScreen(
                                 }
                             }
                             Column {
-                                Text(bike.note, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(bike.note, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                 val distText = state.currentLocation?.let { cur ->
                                     val d = GeoMath.haversineMeters(cur.latitude, cur.longitude, bike.latitude, bike.longitude)
                                     "${Formatters.distance(d)} away"
@@ -511,7 +667,7 @@ fun MapsScreen(
                 }
             }
 
-            // --- Floating Map Controls (Right Side) ---
+            // --- Right Map Controls ---
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -519,20 +675,16 @@ fun MapsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Reset North / Compass Button
                 if (activeMapView != null && activeMapView!!.mapOrientation != 0.0f) {
                     SmallFloatingActionButton(
-                        onClick = {
-                            activeMapView?.setMapOrientation(0.0f, true)
-                        },
+                        onClick = { activeMapView?.setMapOrientation(0.0f, true) },
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        elevation = FloatingActionButtonDefaults.elevation(2.dp),
+                        elevation = FloatingActionButtonDefaults.elevation(3.dp),
                     ) {
                         Icon(Icons.Filled.Explore, contentDescription = "Reset North", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
 
-                // Park Bike Quick Button
                 SmallFloatingActionButton(
                     onClick = { showParkBikeDialog = true },
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -542,7 +694,6 @@ fun MapsScreen(
                     Icon(Icons.Filled.DirectionsBike, contentDescription = "Park Bike")
                 }
 
-                // Live "My Location" Button (Always present, centers on current location)
                 SmallFloatingActionButton(
                     onClick = { animateToCurrentLocation() },
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -554,11 +705,7 @@ fun MapsScreen(
 
                 if (state.routeGeometry != null) {
                     FloatingActionButton(
-                        onClick = {
-                            activeMapView?.let { map ->
-                                fitRoute(map, state.routeGeometry)
-                            }
-                        },
+                        onClick = { activeMapView?.let { map -> fitRoute(map, state.routeGeometry) } },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         elevation = FloatingActionButtonDefaults.elevation(4.dp),
                         modifier = Modifier.size(44.dp),
@@ -584,12 +731,17 @@ fun MapsScreen(
                 }
             }
 
-            // --- Selected Place Bottom Card (Google Maps style when clicking any place) ---
+            // --- Rich Google-Maps-Style Place Details Card ---
             selectedPlace?.let { place ->
+                val distText = remember(place.latitude, place.longitude, state.currentLocation) {
+                    state.currentLocation?.let { cur ->
+                        Formatters.distance(GeoMath.haversineMeters(cur.latitude, cur.longitude, place.latitude, place.longitude)) + " away"
+                    }
+                }
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
-                    shadowElevation = 10.dp,
+                    shadowElevation = 12.dp,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(16.dp)
@@ -598,20 +750,47 @@ fun MapsScreen(
                         .widthIn(max = 560.dp),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    place.categoryLabel?.let { cat ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = cat,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    distText?.let { d ->
+                                        Text(
+                                            text = d,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (place.isLoading) {
+                                        LoadingIndicator(modifier = Modifier.size(16.dp))
+                                    }
+                                }
                                 Text(
                                     text = place.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -627,6 +806,79 @@ fun MapsScreen(
                             }
                         }
 
+                        // Real Metadata Chips (Opening Hours, Cuisine, Brand, Wheelchair, Coordinates)
+                        val hasExtras = place.openingHours != null || place.cuisine != null || place.operatorName != null ||
+                            place.phone != null || place.website != null || place.wheelchair != null
+                        if (hasExtras) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                place.openingHours?.let { hours ->
+                                    AssistChip(
+                                        onClick = {},
+                                        leadingIcon = { Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(hours, maxLines = 1) },
+                                    )
+                                }
+                                place.cuisine?.let { cuisine ->
+                                    AssistChip(
+                                        onClick = {},
+                                        leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(cuisine, maxLines = 1) },
+                                    )
+                                }
+                                place.phone?.let { phone ->
+                                    AssistChip(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                            }
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(phone, maxLines = 1) },
+                                    )
+                                }
+                                place.website?.let { site ->
+                                    AssistChip(
+                                        onClick = {
+                                            val normalized = if (site.startsWith("http")) site else "https://$site"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                                            }
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Website", maxLines = 1) },
+                                    )
+                                }
+                                place.wheelchair?.takeIf { it == "yes" }?.let {
+                                    AssistChip(
+                                        onClick = {},
+                                        leadingIcon = { Icon(Icons.Filled.Accessible, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Accessible") },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Copyable Coordinates Row
+                        val coordsStr = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsStr))
+                                Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                            },
+                        ) {
+                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(coordsStr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
                         HorizontalDivider()
 
                         Row(
@@ -639,8 +891,11 @@ fun MapsScreen(
                                         name = place.title,
                                         latitude = place.latitude,
                                         longitude = place.longitude,
-                                        category = PlaceCategory.FAVORITE,
-                                        description = place.address,
+                                        category = place.suggestedCategory,
+                                        description = buildString {
+                                            place.categoryLabel?.let { append("$it · ") }
+                                            append(place.address)
+                                        },
                                     )
                                     Toast.makeText(context, "Added to Saved Places", Toast.LENGTH_SHORT).show()
                                     selectedPlace = null
@@ -649,10 +904,10 @@ fun MapsScreen(
                             ) {
                                 Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(6.dp))
-                                Text("Add to Places", style = MaterialTheme.typography.labelMedium)
+                                Text("Save", style = MaterialTheme.typography.labelMedium)
                             }
 
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = {
                                     GoogleMapsLauncher.openCoordinates(context, place.latitude, place.longitude, place.title)
                                 },
@@ -660,15 +915,27 @@ fun MapsScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.size(4.dp))
-                                Text("Google Maps", style = MaterialTheme.typography.labelMedium)
+                                Text("Maps", style = MaterialTheme.typography.labelMedium)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val shareText = "${place.title}\n${place.address}\nhttps://maps.google.com/?q=${place.latitude},${place.longitude}"
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                        type = "text/plain"
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share Place"))
+                                },
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
             }
 
-            // --- Bottom Recording Floating Action Button ---
-            // Requirement: When idle, theme color with ONLY record icon. When recording, red with full text/dashboard!
+            // --- Recording FAB ---
             val isRecordingActive = state.recordingStatus != RecordingStatus.IDLE
             if (!isRecordingActive && selectedPlace == null) {
                 FloatingActionButton(
@@ -691,11 +958,11 @@ fun MapsScreen(
                 }
             }
 
-            // --- Bottom Floating Live Recording Dashboard ---
+            // --- Live Recording Dashboard ---
             if (isRecordingActive) {
                 val stats = state.recordingStats
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
                     shadowElevation = 10.dp,
                     modifier = Modifier
@@ -708,7 +975,6 @@ fun MapsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // Header: Red status pill + Timer + Distance
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -720,65 +986,49 @@ fun MapsScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (state.recordingStatus == RecordingStatus.RECORDING) Color.Red else MaterialTheme.colorScheme.secondary,
+                                    color = if (state.recordingStatus == RecordingStatus.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(10.dp),
                                 ) {}
                                 Text(
                                     text = if (state.recordingStatus == RecordingStatus.RECORDING) "RECORDING" else "PAUSED",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (state.recordingStatus == RecordingStatus.RECORDING) Color.Red else MaterialTheme.colorScheme.onSurface,
+                                    color = if (state.recordingStatus == RecordingStatus.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
 
                             Text(
                                 text = Formatters.duration(stats.durationMillis),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
                             )
 
                             Text(
                                 text = Formatters.distance(stats.distanceMeters),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
 
                         HorizontalDivider()
 
-                        // Metrics: Speed, Avg Speed, Altitude
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceAround,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    "${String.format(Locale.US, "%.1f", stats.currentSpeedKmh)} km/h",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Text("${String.format(Locale.US, "%.1f", stats.currentSpeedKmh)} km/h", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                 Text("Speed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    "${String.format(Locale.US, "%.1f", stats.avgSpeedKmh)} km/h",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Text("${String.format(Locale.US, "%.1f", stats.avgSpeedKmh)} km/h", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                 Text("Avg Speed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    stats.currentElevationMeters?.let { Formatters.signedElevation(it, false) } ?: "—",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Text(stats.currentElevationMeters?.let { Formatters.signedElevation(it, false) } ?: "—", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                 Text("Elevation", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
 
-                        // Action Controls
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -826,7 +1076,6 @@ fun MapsScreen(
                 }
             }
         } else {
-            // Fallback screen
             Column(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
@@ -837,23 +1086,6 @@ fun MapsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth().clickable { showProviders = true },
-                ) {
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Icon(Icons.Filled.Layers, contentDescription = null) },
-                        overlineContent = { Text(stringResource(R.string.map_provider)) },
-                        headlineContent = { Text(providerName(state.selected)) },
-                        supportingContent = {
-                            val base = availabilityText(state.selectedAvailability)
-                            Text(state.basemap?.let { "$base · ${it.name}" } ?: base)
-                        },
-                    )
-                }
-
                 Surface(
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -874,10 +1106,7 @@ fun MapsScreen(
                             style = MaterialTheme.typography.titleLarge,
                             textAlign = TextAlign.Center,
                         )
-                        Button(
-                            onClick = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) },
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) {
+                        Button(onClick = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) }) {
                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
                             Text("Switch to Google Maps")
@@ -896,7 +1125,7 @@ fun MapsScreen(
 
         AlertDialog(
             onDismissRequest = { showSearchDialog = false },
-            title = { Text("Search Places") },
+            title = { Text("Search Real Places") },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -908,18 +1137,22 @@ fun MapsScreen(
                             queryInput = it
                             if (it.length >= 2) {
                                 isSearching = true
+                                val center = activeMapView?.mapCenter
                                 scope.launch {
-                                    searchResults = PlaceSearchManager.search(it)
+                                    searchResults = PlaceSearchManager.search(it, center?.latitude, center?.longitude)
                                     isSearching = false
                                 }
                             } else {
                                 searchResults = emptyList()
+                                isSearching = false
                             }
                         },
-                        placeholder = { Text("Search cities, places, roads…") },
+                        placeholder = { Text("Search places, shops, streets, cities…") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (queryInput.isNotEmpty()) {
+                            if (isSearching) {
+                                LoadingIndicator(modifier = Modifier.size(22.dp))
+                            } else if (queryInput.isNotEmpty()) {
                                 IconButton(onClick = { queryInput = ""; searchResults = emptyList() }) {
                                     Icon(Icons.Filled.Clear, contentDescription = "Clear")
                                 }
@@ -932,12 +1165,13 @@ fun MapsScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 240.dp),
+                            .heightIn(max = 280.dp),
                     ) {
                         items(searchResults) { result ->
                             ListItem(
-                                headlineContent = { Text(result.title, fontWeight = FontWeight.Bold, maxLines = 1) },
-                                supportingContent = { Text(result.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                overlineContent = result.categoryLabel?.let { { Text(it, color = MaterialTheme.colorScheme.primary) } },
+                                headlineContent = { Text(result.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(result.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 modifier = Modifier.clickable {
                                     showSearchDialog = false
                                     selectedPlace = SelectedMapPlace(
@@ -945,9 +1179,29 @@ fun MapsScreen(
                                         longitude = result.longitude,
                                         title = result.title,
                                         address = result.subtitle,
+                                        categoryLabel = result.categoryLabel,
+                                        isLoading = true,
                                     )
                                     activeMapView?.controller?.animateTo(OsmGeoPoint(result.latitude, result.longitude))
-                                    activeMapView?.controller?.setZoom(17.0)
+                                    activeMapView?.controller?.setZoom(17.2)
+                                    scope.launch {
+                                        val details = PlaceSearchManager.reverseGeocode(result.latitude, result.longitude)
+                                        selectedPlace = SelectedMapPlace(
+                                            latitude = result.latitude,
+                                            longitude = result.longitude,
+                                            title = result.title,
+                                            address = details.address.ifBlank { result.subtitle },
+                                            categoryLabel = result.categoryLabel ?: details.categoryLabel,
+                                            suggestedCategory = details.suggestedCategory,
+                                            phone = details.phone,
+                                            website = details.website,
+                                            openingHours = details.openingHours,
+                                            cuisine = details.cuisine,
+                                            operatorName = details.operatorName,
+                                            wheelchair = details.wheelchair,
+                                            isLoading = false,
+                                        )
+                                    }
                                 },
                             )
                             HorizontalDivider()
@@ -964,7 +1218,7 @@ fun MapsScreen(
         )
     }
 
-    // --- Provider and Basemap Switcher BottomSheet ---
+    // --- Provider and Style BottomSheet ---
     if (showProviders) {
         ModalBottomSheet(onDismissRequest = { showProviders = false }, sheetState = rememberModalBottomSheetState()) {
             Column(
@@ -986,7 +1240,9 @@ fun MapsScreen(
                                 role = Role.RadioButton,
                                 onClick = {
                                     viewModel.selectProvider(option.id)
-                                    showProviders = false
+                                    if (option.id == MapProviderId.OPEN_STREET_MAP || option.id == MapProviderId.ARCGIS) {
+                                        showProviders = false
+                                    }
                                 },
                             )
                             .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -995,17 +1251,9 @@ fun MapsScreen(
                         RadioButton(selected = option.id == state.selected, onClick = null)
                         Spacer(Modifier.size(16.dp))
                         Column {
-                            Text(providerName(option.id), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            val styleDesc = when (option.id) {
-                                MapProviderId.OPEN_STREET_MAP -> "Standard, Dark & White styles"
-                                MapProviderId.GOOGLE_MAPS -> "Satellite Hybrid (HD) & Dark Mode"
-                                MapProviderId.MAPBOX -> "Mapbox Satellite Hybrid (HD)"
-                                MapProviderId.ARCGIS -> "ArcGIS Satellite Hybrid (HD)"
-                                MapProviderId.MAPLIBRE -> "OpenTopoMap, CyclOSM & Mapnik"
-                                MapProviderId.GEOAPIFY -> "Geoapify Dark Matter, Bright & Positron"
-                            }
+                            Text(providerName(option.id), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             Text(
-                                styleDesc,
+                                providerRequirement(option.id),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -1099,7 +1347,7 @@ fun MapsScreen(
         )
     }
 
-    // --- Park Bike / Waypoint Dialog ---
+    // --- Park Bike Dialog ---
     if (showParkBikeDialog) {
         AlertDialog(
             onDismissRequest = { showParkBikeDialog = false },
@@ -1148,10 +1396,15 @@ fun LiveMapView(
     geometry: RouteGeometry?,
     recordedPoints: List<GeoPoint>,
     parkedBike: ParkedBikeReminder?,
+    nearbyPois: List<MapPoi>,
+    savedPlaces: List<SavedPlace>,
     selectedPlace: SelectedMapPlace?,
     preferences: AppPreferences,
     onMapCreated: (MapView) -> Unit,
     onLocationOverlayCreated: (MyLocationNewOverlay) -> Unit,
+    onViewportChanged: (BoundingBox, Double) -> Unit,
+    onPoiClicked: (MapPoi) -> Unit,
+    onSavedPlaceClicked: (SavedPlace) -> Unit,
     onMapClicked: (latitude: Double, longitude: Double) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1161,7 +1414,7 @@ fun LiveMapView(
         org.osmdroid.config.Configuration.getInstance().apply {
             tileDownloadThreads = 8
             tileDownloadMaxQueueSize = 80
-            cacheMapTileCount = 36
+            cacheMapTileCount = 48
         }
     }
 
@@ -1169,25 +1422,24 @@ fun LiveMapView(
     val dotBitmap = remember(context) { createPersonDotBitmap(context) }
 
     val dynamicOverlayFolder = remember { FolderOverlay() }
-    var labelTilesOverlay by remember { mutableStateOf<TilesOverlay?>(null) }
+    val poiOverlayFolder = remember { FolderOverlay() }
+    val labelTilesOverlays = remember { mutableListOf<TilesOverlay>() }
     var locOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
+    var compassOverlayRef by remember { mutableStateOf<CompassOverlay?>(null) }
+    var scaleBarOverlayRef by remember { mutableStateOf<ScaleBarOverlay?>(null) }
 
     val mapView = remember {
         MapView(context).apply {
             setMultiTouchControls(true)
             isTilesScaledToDpi = true
             minZoomLevel = 3.0
-            maxZoomLevel = 20.0
+            maxZoomLevel = 21.0
             controller.setZoom(5.0)
             controller.setCenter(OsmGeoPoint(20.5937, 78.9629))
 
-            // 1. Multi-Touch Dynamic Rotation Overlay
-            val rotationOverlay = RotationGestureOverlay(this).apply {
-                isEnabled = true
-            }
+            val rotationOverlay = RotationGestureOverlay(this).apply { isEnabled = true }
             overlays.add(rotationOverlay)
 
-            // 2. Click / Tap Overlay (for place selection)
             val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: OsmGeoPoint): Boolean {
                     onMapClicked(p.latitude, p.longitude)
@@ -1200,7 +1452,6 @@ fun LiveMapView(
             })
             overlays.add(eventsOverlay)
 
-            // 3. Live MyLocation Overlay with compass heading rotation
             val locOverlay = MyLocationNewOverlay(GpsMyLocationProvider(context), this).apply {
                 setDirectionIcon(arrowBitmap)
                 setPersonIcon(dotBitmap)
@@ -1212,8 +1463,24 @@ fun LiveMapView(
             locOverlayRef = locOverlay
             onLocationOverlayCreated(locOverlay)
 
-            // 4. Dynamic layers container (routes, tracks, pins)
+            overlays.add(poiOverlayFolder)
             overlays.add(dynamicOverlayFolder)
+
+            addMapListener(
+                DelayedMapListener(
+                    object : MapListener {
+                        override fun onScroll(event: ScrollEvent?): Boolean {
+                            onViewportChanged(boundingBox, zoomLevelDouble)
+                            return false
+                        }
+                        override fun onZoom(event: ZoomEvent?): Boolean {
+                            onViewportChanged(boundingBox, zoomLevelDouble)
+                            return false
+                        }
+                    },
+                    250L,
+                )
+            )
 
             onMapCreated(this)
         }
@@ -1224,9 +1491,7 @@ fun LiveMapView(
             locOverlayRef?.let { overlay ->
                 val last = overlay.lastFix
                 if (last != null) {
-                    val updated = android.location.Location(last).apply {
-                        bearing = heading
-                    }
+                    val updated = android.location.Location(last).apply { bearing = heading }
                     overlay.onLocationChanged(updated, null)
                 }
             }
@@ -1239,10 +1504,12 @@ fun LiveMapView(
                 Lifecycle.Event.ON_RESUME -> {
                     mapView.onResume()
                     locOverlayRef?.enableMyLocation()
+                    compassOverlayRef?.enableCompass()
                     orientationListener.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     orientationListener.stop()
+                    compassOverlayRef?.disableCompass()
                     locOverlayRef?.disableMyLocation()
                     mapView.onPause()
                 }
@@ -1252,43 +1519,128 @@ fun LiveMapView(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             orientationListener.stop()
-            labelTilesOverlay?.let {
+            labelTilesOverlays.forEach {
                 mapView.overlays.remove(it)
                 it.onDetach(mapView)
             }
-            labelTilesOverlay = null
+            labelTilesOverlays.clear()
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
         }
     }
 
+    // Tile Source, Dark Filter & Overlays
     LaunchedEffect(provider, basemapId) {
         val tileSource = MapTileSources.resolve(provider, basemapId)
         mapView.setTileSource(tileSource)
-        // 512px HD tiles render at native retina sharpness (scale=false), 256px scale up for readability
         mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
 
-        labelTilesOverlay?.let {
+        val darkFilter = if (MapTileSources.isDarkFilterRequired(provider, basemapId)) {
+            MapTileSources.createGoogleDarkColorFilter()
+        } else {
+            null
+        }
+        mapView.overlayManager.tilesOverlay.setColorFilter(darkFilter)
+        mapView.overlayManager.tilesOverlay.loadingBackgroundColor =
+            if (provider == MapProviderId.OPEN_STREET_MAP || basemapId == "google_dark") {
+                android.graphics.Color.parseColor("#181A1F")
+            } else {
+                android.graphics.Color.parseColor("#E8ECEA")
+            }
+
+        labelTilesOverlays.forEach {
             mapView.overlays.remove(it)
             it.onDetach(mapView)
         }
-        labelTilesOverlay = null
+        labelTilesOverlays.clear()
 
-        val overlaySource = MapTileSources.resolveOverlay(provider, basemapId)
-        if (overlaySource != null) {
+        val overlaysToAdd = MapTileSources.resolveOverlays(provider, basemapId)
+        overlaysToAdd.forEach { overlaySource ->
             val tileProvider = MapTileProviderBasic(context, overlaySource)
             val newOverlay = TilesOverlay(tileProvider, context).apply {
                 loadingBackgroundColor = android.graphics.Color.TRANSPARENT
                 loadingLineColor = android.graphics.Color.TRANSPARENT
             }
-            val insertIdx = mapView.overlays.indexOf(dynamicOverlayFolder).let { if (it >= 0) it else 0 }
+            val insertIdx = mapView.overlays.indexOf(poiOverlayFolder).let { if (it >= 0) it else 0 }
             mapView.overlays.add(insertIdx, newOverlay)
-            labelTilesOverlay = newOverlay
+            labelTilesOverlays.add(newOverlay)
         }
 
         mapView.invalidate()
     }
 
+    // Compass & Scale Bar overlays driven by Settings
+    LaunchedEffect(preferences.showCompass, preferences.showScale) {
+        compassOverlayRef?.let {
+            it.disableCompass()
+            mapView.overlays.remove(it)
+        }
+        compassOverlayRef = null
+        if (preferences.showCompass) {
+            val compass = CompassOverlay(context, InternalCompassOrientationProvider(context), mapView).apply {
+                enableCompass()
+                setCompassCenter(42f, 220f)
+            }
+            mapView.overlays.add(compass)
+            compassOverlayRef = compass
+        }
+
+        scaleBarOverlayRef?.let { mapView.overlays.remove(it) }
+        scaleBarOverlayRef = null
+        if (preferences.showScale) {
+            val dm = context.resources.displayMetrics
+            val scaleBar = ScaleBarOverlay(mapView).apply {
+                setCentred(false)
+                setScaleBarOffset((18 * dm.density).toInt(), (112 * dm.density).toInt())
+                setTextSize(11f * dm.density)
+            }
+            mapView.overlays.add(scaleBar)
+            scaleBarOverlayRef = scaleBar
+        }
+        mapView.invalidate()
+    }
+
+    // Live POIs & Saved Places Layer
+    LaunchedEffect(nearbyPois, savedPlaces, preferences.showMapPlaces, provider, basemapId) {
+        poiOverlayFolder.items.clear()
+        val isDarkMap = provider == MapProviderId.OPEN_STREET_MAP ||
+            basemapId == "google_dark" ||
+            basemapId == "google_hybrid" ||
+            provider == MapProviderId.ARCGIS
+
+        if (preferences.showMapPlaces) {
+            nearbyPois.forEach { poi ->
+                val bmp = createPoiBadgeBitmap(context, poi.name, poi.group, isDarkMap)
+                val marker = Marker(mapView).apply {
+                    position = OsmGeoPoint(poi.latitude, poi.longitude)
+                    icon = BitmapDrawable(context.resources, bmp)
+                    setAnchor(Marker.ANCHOR_CENTER, 0.35f)
+                    setOnMarkerClickListener { _, _ ->
+                        onPoiClicked(poi)
+                        true
+                    }
+                }
+                poiOverlayFolder.add(marker)
+            }
+        }
+
+        savedPlaces.forEach { place ->
+            val bmp = createSavedPlaceBadgeBitmap(context, place.name, isDarkMap)
+            val marker = Marker(mapView).apply {
+                position = OsmGeoPoint(place.latitude, place.longitude)
+                icon = BitmapDrawable(context.resources, bmp)
+                setAnchor(Marker.ANCHOR_CENTER, 0.35f)
+                setOnMarkerClickListener { _, _ ->
+                    onSavedPlaceClicked(place)
+                    true
+                }
+            }
+            poiOverlayFolder.add(marker)
+        }
+        mapView.invalidate()
+    }
+
+    // Routes, Recorded Track, Parked Bike & Selected Place Pin
     LaunchedEffect(geometry, recordedPoints, parkedBike, selectedPlace, preferences) {
         dynamicOverlayFolder.items.clear()
         val allSegments = geometry?.segments.orEmpty()
@@ -1297,15 +1649,14 @@ fun LiveMapView(
         val density = context.resources.displayMetrics.density
         val lineWidthPx = preferences.routeLineWidth.dp * density
 
-        // 1. Draw loaded route geometry (if any)
         if (allPoints.isNotEmpty()) {
             val strokeColor = android.graphics.Color.parseColor("#1E88E5")
             allSegments.forEach { segment ->
                 val polyline = Polyline(mapView).apply {
                     outlinePaint.color = strokeColor
                     outlinePaint.strokeWidth = lineWidthPx
-                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
                     if (preferences.routeLineStyle == RouteLineStyle.DASHED) {
                         outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
                     }
@@ -1317,30 +1668,32 @@ fun LiveMapView(
             if (preferences.showStartEndMarkers) {
                 val startPt = allPoints.first()
                 val endPt = allPoints.last()
-
-                val startMarker = Marker(mapView).apply {
-                    position = OsmGeoPoint(startPt.latitude, startPt.longitude)
-                    title = "Start"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                }
-                val endMarker = Marker(mapView).apply {
-                    position = OsmGeoPoint(endPt.latitude, endPt.longitude)
-                    title = "Finish"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                }
-                dynamicOverlayFolder.add(startMarker)
-                dynamicOverlayFolder.add(endMarker)
+                dynamicOverlayFolder.add(
+                    Marker(mapView).apply {
+                        position = OsmGeoPoint(startPt.latitude, startPt.longitude)
+                        title = "Start"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    }
+                )
+                dynamicOverlayFolder.add(
+                    Marker(mapView).apply {
+                        position = OsmGeoPoint(endPt.latitude, endPt.longitude)
+                        title = "Finish"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    }
+                )
             }
 
             if (preferences.showWaypoints && geometry?.waypoints?.isNotEmpty() == true) {
                 geometry.waypoints.forEach { wp ->
-                    val wpMarker = Marker(mapView).apply {
-                        position = OsmGeoPoint(wp.latitude, wp.longitude)
-                        title = wp.name
-                        snippet = wp.description
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    }
-                    dynamicOverlayFolder.add(wpMarker)
+                    dynamicOverlayFolder.add(
+                        Marker(mapView).apply {
+                            position = OsmGeoPoint(wp.latitude, wp.longitude)
+                            title = wp.name
+                            snippet = wp.description
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        }
+                    )
                 }
             }
 
@@ -1349,46 +1702,46 @@ fun LiveMapView(
             }
         }
 
-        // 2. Draw live recorded track polyline (in vibrant crimson)
         if (recordedPoints.size >= 2) {
             val recPolyline = Polyline(mapView).apply {
                 outlinePaint.color = android.graphics.Color.parseColor("#FF1744")
                 outlinePaint.strokeWidth = 6f * density
-                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                outlinePaint.strokeCap = Paint.Cap.ROUND
+                outlinePaint.strokeJoin = Paint.Join.ROUND
                 setPoints(recordedPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
             }
             dynamicOverlayFolder.add(recPolyline)
 
             val last = recordedPoints.last()
-            val currentHead = Marker(mapView).apply {
-                position = OsmGeoPoint(last.latitude, last.longitude)
-                title = "Recording Location"
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            }
-            dynamicOverlayFolder.add(currentHead)
+            dynamicOverlayFolder.add(
+                Marker(mapView).apply {
+                    position = OsmGeoPoint(last.latitude, last.longitude)
+                    title = "Recording Location"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                }
+            )
         }
 
-        // 3. Draw Parked Bike Marker
         parkedBike?.let { bike ->
-            val bikeMarker = Marker(mapView).apply {
-                position = OsmGeoPoint(bike.latitude, bike.longitude)
-                title = "Parked Bike"
-                snippet = bike.note
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            }
-            dynamicOverlayFolder.add(bikeMarker)
+            dynamicOverlayFolder.add(
+                Marker(mapView).apply {
+                    position = OsmGeoPoint(bike.latitude, bike.longitude)
+                    title = "Parked Bike"
+                    snippet = bike.note
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+            )
         }
 
-        // 4. Draw Selected Place Pin (from tap or search)
         selectedPlace?.let { sel ->
-            val pin = Marker(mapView).apply {
-                position = OsmGeoPoint(sel.latitude, sel.longitude)
-                title = sel.title
-                snippet = sel.address
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            }
-            dynamicOverlayFolder.add(pin)
+            dynamicOverlayFolder.add(
+                Marker(mapView).apply {
+                    position = OsmGeoPoint(sel.latitude, sel.longitude)
+                    title = sel.title
+                    snippet = sel.address
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+            )
         }
 
         mapView.invalidate()
@@ -1420,6 +1773,123 @@ private fun fitRoute(mapView: MapView, geometry: RouteGeometry?) {
     }
 }
 
+private fun createPoiBadgeBitmap(
+    context: Context,
+    rawName: String,
+    group: PoiCategoryGroup,
+    isDarkMap: Boolean,
+): Bitmap {
+    val d = context.resources.displayMetrics.density
+    val label = if (rawName.length > 18) rawName.take(17) + "…" else rawName
+
+    val badgeColor = when (group) {
+        PoiCategoryGroup.FOOD -> android.graphics.Color.parseColor("#F57C00")
+        PoiCategoryGroup.SHOP -> android.graphics.Color.parseColor("#1E88E5")
+        PoiCategoryGroup.HEALTH -> android.graphics.Color.parseColor("#E53935")
+        PoiCategoryGroup.FUEL_TRANSIT -> android.graphics.Color.parseColor("#00897B")
+        PoiCategoryGroup.PARK_SCENIC -> android.graphics.Color.parseColor("#2E7D32")
+        PoiCategoryGroup.LODGING_CIVIC -> android.graphics.Color.parseColor("#5E35B1")
+    }
+
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = if (isDarkMap) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#1B1D21")
+        textAlign = Paint.Align.CENTER
+    }
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f * d
+        color = if (isDarkMap) android.graphics.Color.parseColor("#CC14161A") else android.graphics.Color.parseColor("#EBFFFFFF")
+        textAlign = Paint.Align.CENTER
+    }
+
+    val textWidth = textPaint.measureText(label)
+    val pinRadius = 7.5f * d
+    val width = maxOf(textWidth + 10f * d, pinRadius * 2 + 8f * d).toInt().coerceAtLeast(24)
+    val height = (pinRadius * 2 + 18f * d).toInt().coerceAtLeast(28)
+
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = width / 2f
+    val cy = pinRadius + 2f * d
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.WHITE
+    }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = badgeColor
+    }
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.WHITE
+    }
+
+    canvas.drawCircle(cx, cy, pinRadius + 1.5f * d, borderPaint)
+    canvas.drawCircle(cx, cy, pinRadius, fillPaint)
+    canvas.drawCircle(cx, cy, pinRadius * 0.35f, dotPaint)
+
+    val textY = cy + pinRadius + 12f * d
+    canvas.drawText(label, cx, textY, strokePaint)
+    canvas.drawText(label, cx, textY, textPaint)
+    return bitmap
+}
+
+private fun createSavedPlaceBadgeBitmap(
+    context: Context,
+    rawName: String,
+    isDarkMap: Boolean,
+): Bitmap {
+    val d = context.resources.displayMetrics.density
+    val label = if (rawName.length > 20) rawName.take(19) + "…" else rawName
+
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11.5f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = if (isDarkMap) android.graphics.Color.parseColor("#8CF7DC") else android.graphics.Color.parseColor("#004D40")
+        textAlign = Paint.Align.CENTER
+    }
+    val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = if (isDarkMap) android.graphics.Color.parseColor("#D911241E") else android.graphics.Color.parseColor("#EBFFFFFF")
+    }
+    val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * d
+        color = android.graphics.Color.parseColor("#00897B")
+    }
+
+    val textW = textPaint.measureText(label)
+    val padX = 8f * d
+    val pinR = 8.5f * d
+    val width = maxOf(textW + padX * 2 + 4f * d, pinR * 2 + 8f * d).toInt().coerceAtLeast(32)
+    val height = (pinR * 2 + 22f * d).toInt().coerceAtLeast(36)
+
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = width / 2f
+    val cy = pinR + 2f * d
+
+    val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+    val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#00897B") }
+    val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+
+    canvas.drawCircle(cx, cy, pinR + 1.8f * d, outerPaint)
+    canvas.drawCircle(cx, cy, pinR, innerPaint)
+    canvas.drawCircle(cx, cy, pinR * 0.36f, centerPaint)
+
+    val rectTop = cy + pinR + 2f * d
+    val rect = RectF(cx - textW / 2f - padX, rectTop, cx + textW / 2f + padX, rectTop + 16f * d)
+    canvas.drawRoundRect(rect, 8f * d, 8f * d, pillPaint)
+    canvas.drawRoundRect(rect, 8f * d, 8f * d, pillStroke)
+    canvas.drawText(label, cx, rectTop + 12f * d, textPaint)
+    return bitmap
+}
+
 private fun createNavigationArrowBitmap(context: Context): Bitmap {
     val density = context.resources.displayMetrics.density
     val size = (36 * density).toInt().coerceAtLeast(36)
@@ -1428,7 +1898,7 @@ private fun createNavigationArrowBitmap(context: Context): Bitmap {
 
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = android.graphics.Color.parseColor("#1A73E8") // Google Maps navigation blue
+        color = android.graphics.Color.parseColor("#1A73E8")
     }
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1486,15 +1956,12 @@ private fun createPersonDotBitmap(context: Context): Bitmap {
     return bitmap
 }
 
-/**
- * Listens to device hardware rotation/orientation sensors to provide real-time compass heading
- * for rotating the current location navigation arrow.
- */
 class DeviceOrientationListener(
     context: Context,
     private val onHeadingChanged: (Float) -> Unit,
 ) : android.hardware.SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+
     @Suppress("DEPRECATION")
     private val rotationSensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR)
         ?: sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ORIENTATION)

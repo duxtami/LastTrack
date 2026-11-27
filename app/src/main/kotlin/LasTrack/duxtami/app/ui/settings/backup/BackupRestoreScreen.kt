@@ -1,12 +1,9 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package LasTrack.duxtami.app.ui.settings.backup
 
 import LasTrack.duxtami.app.R
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
+import LasTrack.duxtami.app.theme.GroupedItemShapes
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,19 +24,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,17 +51,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/**
- * Backup & Restore Screen, perfectly matching Screenshot_20261022-090620.png.
- */
 @Composable
 fun BackupRestoreScreen(
     backupManager: BackupManager,
@@ -69,7 +67,6 @@ fun BackupRestoreScreen(
     var autoBackupEnabled by remember { mutableStateOf(false) }
     var pendingBackupJson by remember { mutableStateOf<String?>(null) }
 
-    // Save document picker for local backup
     val saveFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -88,7 +85,6 @@ fun BackupRestoreScreen(
         }
     }
 
-    // Open document picker for local restore
     val openFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -100,28 +96,21 @@ fun BackupRestoreScreen(
         }
     }
 
-    val actionButtonColor = Color(0xFF9FD7A4) // Soft green as in screenshot
-    val actionTextColor = Color(0xFF142416)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Backup & Restore",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
+            LargeFlexibleTopAppBar(
+                title = { Text("Backup & Restore") },
+                subtitle = { Text("Keep your places and tracks safe on this device") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -136,15 +125,12 @@ fun BackupRestoreScreen(
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Card 1: Automatic Backup
-                ElevatedCard(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = androidx.compose.material3.CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
+                Surface(
+                    shape = GroupedItemShapes.Single,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -154,147 +140,115 @@ fun BackupRestoreScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Automatic Backup",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Automatic Backup", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Remember backup reminder preferences",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Switch(
                             checked = autoBackupEnabled,
                             onCheckedChange = { autoBackupEnabled = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF142416),
-                                checkedTrackColor = actionButtonColor,
-                            ),
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (autoBackupEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
                         )
                     }
                 }
 
-                // Card 2: Google Drive Backup
-                ElevatedCard(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = androidx.compose.material3.CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Surface(
+                        shape = GroupedItemShapes.Top,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "Google Drive Backup",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Sign in to back up your data to Google Drive",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = {
-                                Toast.makeText(
-                                    context,
-                                    "Google Drive backup will sync with connected Google Account",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = actionButtonColor,
-                                contentColor = actionTextColor,
-                            ),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp),
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Cloud,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.size(10.dp))
+                            Text("Local Device Backup", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Sign in with Google",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                "Export all saved places and route metadata to a portable JSON file, or restore from a previous backup.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val backup = backupManager.createBackupJson()
+                                        pendingBackupJson = backup.jsonString
+                                        saveFileLauncher.launch(backup.fileName)
+                                    }
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp),
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("Backup to Device")
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp),
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("Restore from File")
+                            }
                         }
                     }
-                }
 
-                // Card 3: Local Backup
-                ElevatedCard(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = androidx.compose.material3.CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    Surface(
+                        shape = GroupedItemShapes.Bottom,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "Local Backup",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Back up or restore your data to your device",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        // Backup to Local button
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    val backup = backupManager.createBackupJson()
-                                    pendingBackupJson = backup.jsonString
-                                    saveFileLauncher.launch(backup.fileName)
-                                }
-                            },
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = actionButtonColor,
-                                contentColor = actionTextColor,
-                            ),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp),
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            Text("Cloud Sync", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Backup to Local",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                "Save backup JSON directly to Google Drive via your Android storage picker.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-
-                        // Restore from Local button
-                        Button(
-                            onClick = {
-                                openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                            },
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = actionButtonColor,
-                                contentColor = actionTextColor,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                        ) {
-                            Text(
-                                text = "Restore from Local",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        val backup = backupManager.createBackupJson()
+                                        pendingBackupJson = backup.jsonString
+                                        saveFileLauncher.launch(backup.fileName)
+                                    }
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("Save via Drive / Files")
+                            }
                         }
                     }
                 }

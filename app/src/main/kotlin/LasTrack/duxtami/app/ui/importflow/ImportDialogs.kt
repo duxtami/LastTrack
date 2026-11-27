@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package LasTrack.duxtami.app.ui.importflow
 
 import LasTrack.duxtami.app.R
@@ -14,9 +16,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,12 +60,12 @@ private fun ImportProgressDialog(state: ImportUiState.InProgress, onCancel: () -
         ImportStage.PREPARING to R.string.stage_preparing,
     )
     AlertDialog(
-        onDismissRequest = {}, // not dismissable by tapping outside; use Cancel
+        onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         title = { Text(stringResource(R.string.importing_title)) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { (state.stage.ordinal + 1) / stages.size.toFloat() },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -72,7 +75,7 @@ private fun ImportProgressDialog(state: ImportUiState.InProgress, onCancel: () -
                             stage.ordinal < state.stage.ordinal ->
                                 Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             stage == state.stage ->
-                                CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                                LoadingIndicator(modifier = Modifier.size(22.dp))
                             else ->
                                 Icon(Icons.Outlined.RadioButtonUnchecked, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(20.dp))
                         }

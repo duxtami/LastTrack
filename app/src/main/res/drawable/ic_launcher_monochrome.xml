@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+        <!-- Monochrome S-curve route & navigation pointer -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M78,10 C70,15 73,21 80,26 C86,31 79,38 62,41 C45,44 46,52 58,57 C64,59 66,64 63,69 L57,61 C59,58 55,54 50,51 C42,46 43,36 58,32 C72,28 76,23 71,18 C67,14 70,11 78,10 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M56,65 C59,63.5 62,66 60.5,69.5 L51.5,91 C50,94.5 45.5,94.5 44,91.5 L39.5,83.5 L29,82 C25.5,81.5 24.5,77.5 27.5,75.5 Z" />
+    </group>
+</vector>

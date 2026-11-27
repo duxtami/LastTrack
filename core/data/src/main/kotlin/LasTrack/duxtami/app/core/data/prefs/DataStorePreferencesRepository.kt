@@ -1,11 +1,7 @@
 package LasTrack.duxtami.app.core.data.prefs
 
 import LasTrack.duxtami.app.core.model.AppPreferences
-import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.PreferencesRepository
-import LasTrack.duxtami.app.core.model.RouteLineStyle
-import LasTrack.duxtami.app.core.model.RouteLineWidth
-import LasTrack.duxtami.app.core.model.ThemeMode
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -34,6 +30,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val amoled = booleanPreferencesKey("amoled")
         val mapProvider = stringPreferencesKey("map_provider")
         val basemap = stringPreferencesKey("basemap")
+        val showMapPlaces = booleanPreferencesKey("show_map_places")
         val autoFit = booleanPreferencesKey("auto_fit")
         val startEnd = booleanPreferencesKey("start_end_markers")
         val waypoints = booleanPreferencesKey("show_waypoints")
@@ -56,6 +53,7 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.amoled] = next.amoled
             prefs[Keys.mapProvider] = next.mapProvider.name
             prefs[Keys.basemap] = next.basemapId
+            prefs[Keys.showMapPlaces] = next.showMapPlaces
             prefs[Keys.autoFit] = next.autoFitRoute
             prefs[Keys.startEnd] = next.showStartEndMarkers
             prefs[Keys.waypoints] = next.showWaypoints
@@ -75,6 +73,7 @@ class DataStorePreferencesRepository @Inject constructor(
             amoled = this[Keys.amoled] ?: d.amoled,
             mapProvider = enumOrDefault(this[Keys.mapProvider], d.mapProvider),
             basemapId = this[Keys.basemap] ?: d.basemapId,
+            showMapPlaces = this[Keys.showMapPlaces] ?: d.showMapPlaces,
             autoFitRoute = this[Keys.autoFit] ?: d.autoFitRoute,
             showStartEndMarkers = this[Keys.startEnd] ?: d.showStartEndMarkers,
             showWaypoints = this[Keys.waypoints] ?: d.showWaypoints,

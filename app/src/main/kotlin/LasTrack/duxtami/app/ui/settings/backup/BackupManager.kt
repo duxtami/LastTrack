@@ -48,7 +48,7 @@ class BackupManager @Inject constructor(
 
         val root = JSONObject()
         root.put("version", 1)
-        root.put("appName", "LasTrack")
+        root.put("appName", "LastTrack")
         root.put("timestamp", System.currentTimeMillis())
 
         val placesArray = JSONArray()
@@ -80,7 +80,7 @@ class BackupManager @Inject constructor(
         root.put("routes", routesArray)
 
         val timeFormatted = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "LasTrack_Backup_$timeFormatted.json"
+        val fileName = "LastTrack_Backup_$timeFormatted.json"
 
         BackupResult(
             placesCount = places.size,

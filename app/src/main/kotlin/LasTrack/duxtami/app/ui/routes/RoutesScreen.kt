@@ -1,10 +1,11 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package LasTrack.duxtami.app.ui.routes
 
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.SourceFormat
+import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.DeleteRouteDialog
 import LasTrack.duxtami.app.ui.common.EmptyState
 import LasTrack.duxtami.app.ui.common.RenameRouteDialog
@@ -24,7 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -33,16 +34,18 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -109,7 +112,7 @@ fun RoutesScreen(
                 FormatChips(selected = state.format, onSelect = viewModel::onFormatChange)
 
                 when {
-                    state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
                     state.totalCount == 0 -> EmptyState(
                         icon = Icons.Filled.Route,
                         title = stringResource(R.string.empty_routes_title),
@@ -122,21 +125,30 @@ fun RoutesScreen(
                         title = stringResource(R.string.no_results_title),
                         description = stringResource(R.string.no_results_message),
                     )
-                    else -> LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                        items(state.routes, key = { it.id }) { route ->
-                            RouteListItem(
-                                route = route,
-                                onClick = { onOpenRoute(route.id) },
-                                trailing = {
-                                    RouteOverflowMenu(
-                                        onOpen = { onOpenRoute(route.id) },
-                                        onRename = { renaming = route },
-                                        onShare = { fileActions.share(route) },
-                                        onExport = { fileActions.export(route) },
-                                        onDelete = { deleting = route },
-                                    )
-                                },
-                            )
+                    else -> LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        itemsIndexed(state.routes, key = { _, it -> it.id }) { idx, route ->
+                            Surface(
+                                shape = GroupedItemShapes.forIndex(idx, state.routes.size),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                RouteListItem(
+                                    route = route,
+                                    onClick = { onOpenRoute(route.id) },
+                                    trailing = {
+                                        RouteOverflowMenu(
+                                            onOpen = { onOpenRoute(route.id) },
+                                            onRename = { renaming = route },
+                                            onShare = { fileActions.share(route) },
+                                            onExport = { fileActions.export(route) },
+                                            onDelete = { deleting = route },
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
