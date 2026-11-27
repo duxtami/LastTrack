@@ -8,6 +8,7 @@ import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.PlaceCategory
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.core.parser.GeoMath
+import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.GoogleMapsLauncher
 import android.Manifest
 import android.annotation.SuppressLint
@@ -53,6 +54,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -65,6 +68,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Park
@@ -74,6 +78,8 @@ import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -96,6 +102,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -504,28 +512,32 @@ fun SavedPlacesScreen(
         )
     }
 
-    // --- Action Sheet on Long Press (Edit, Delete, Copy, Share) ---
-    actionPlace?.let { place ->
+    // --- Action Sheet on Long Press / More (Show on Map, Edit, Copy, Share, Delete) ---
+    actionPlace?.let { currentActionPlace ->
+        val livePlace = state.places.firstOrNull { it.id == currentActionPlace.id } ?: currentActionPlace
         PlaceActionBottomSheet(
-            place = place,
+            place = livePlace,
             onDismiss = { actionPlace = null },
+            onToggleShowOnMap = { show ->
+                viewModel.setShowOnMap(livePlace.id, show)
+            },
             onEdit = {
-                editingPlace = place
+                editingPlace = livePlace
                 actionPlace = null
             },
             onDelete = {
-                placeToDelete = place
+                placeToDelete = livePlace
                 actionPlace = null
             },
             onCopyCoordinates = {
-                val coordsText = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
+                val coordsText = String.format(Locale.US, "%.5f, %.5f", livePlace.latitude, livePlace.longitude)
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsText))
                 Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
             },
             onShare = {
-                val coordsText = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
-                val shareText = "${place.name}\n$coordsText\nhttps://maps.google.com/?q=${place.latitude},${place.longitude}"
+                val coordsText = String.format(Locale.US, "%.5f, %.5f", livePlace.latitude, livePlace.longitude)
+                val shareText = "${livePlace.name}\n$coordsText\nhttps://maps.google.com/?q=${livePlace.latitude},${livePlace.longitude}"
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     putExtra(Intent.EXTRA_TEXT, shareText)
                     type = "text/plain"
@@ -672,35 +684,66 @@ fun SavedPlaceCard(
                     }
                 }
 
-                // Live meter / kilometer distance badge
-                if (distanceMeters != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (!place.showOnMap) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         ) {
                             Icon(
-                                Icons.Filled.NearMe,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            val distFormatted = if (distanceMeters < 1000) {
-                                "${distanceMeters.roundToInt()} m"
-                            } else {
-                                String.format(Locale.US, "%.1f km", distanceMeters / 1000.0)
-                            }
-                            Text(
-                                text = distFormatted,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
+                                Icons.Filled.VisibilityOff,
+                                contentDescription = "Hidden from map",
+                                modifier = Modifier
+                                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                                    .size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    // Live meter / kilometer distance badge
+                    if (distanceMeters != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.NearMe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                val distFormatted = if (distanceMeters < 1000) {
+                                    "${distanceMeters.roundToInt()} m"
+                                } else {
+                                    String.format(Locale.US, "%.1f km", distanceMeters / 1000.0)
+                                }
+                                Text(
+                                    text = distFormatted,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenActions,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = "Place options",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -825,13 +868,14 @@ fun SavedPlaceCard(
 }
 
 /**
- * Bottom sheet displayed when user long-presses a saved place card.
- * Provides actions to Edit, Copy coordinates, Share, or Delete.
+ * Clean Material 3 Expressive bottom sheet displayed when user long-presses or taps options on a saved place card.
+ * Includes the per-place "Show on Map" toggle alongside Edit, Copy Coordinates, Share, and Delete.
  */
 @Composable
 fun PlaceActionBottomSheet(
     place: SavedPlace,
     onDismiss: () -> Unit,
+    onToggleShowOnMap: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCopyCoordinates: () -> Unit,
@@ -839,118 +883,201 @@ fun PlaceActionBottomSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            // Hero Place Summary Card
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            PlaceIcons.resolve(place.iconKey, place.category),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(50.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                PlaceIcons.resolve(place.iconKey, place.category),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            place.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    place.displayCategory,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text(
+                                String.format(Locale.US, "%.4f, %.4f", place.latitude, place.longitude),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(place.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        String.format(Locale.US, "%.5f, %.5f · %s", place.latitude, place.longitude, place.displayCategory),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+
+            // Show on Map Expressive Toggle Card
+            Surface(
+                shape = GroupedItemShapes.Single,
+                color = if (place.showOnMap) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleShowOnMap(!place.showOnMap) },
+            ) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                        Icon(
+                            if (place.showOnMap) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            contentDescription = null,
+                            tint = if (place.showOnMap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    headlineContent = { Text("Show on Map", fontWeight = FontWeight.SemiBold) },
+                    supportingContent = {
+                        Text(
+                            if (place.showOnMap) {
+                                "Visible on the main map with your custom icon"
+                            } else {
+                                "Hidden from the main map"
+                            }
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = place.showOnMap,
+                            onCheckedChange = onToggleShowOnMap,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (place.showOnMap) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+
+            // Grouped Actions (Edit, Copy Coordinates, Share, Delete)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Surface(
+                    shape = GroupedItemShapes.Top,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onEdit()
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text("Edit Place", fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text("Modify name, coordinates, category, icon, or note") },
+                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
-            }
 
-            HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onCopyCoordinates()
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                        headlineContent = { Text("Copy Coordinates", fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text(String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)) },
+                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                    )
+                }
 
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onEdit()
-                    },
-            ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Edit Place", fontWeight = FontWeight.SemiBold) },
-                    supportingContent = { Text("Modify name, coordinates, category, icon, or note") },
-                )
-            }
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onShare()
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
+                        headlineContent = { Text("Share Location", fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text("Share coordinates & Google Maps link to other apps") },
+                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                    )
+                }
 
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onCopyCoordinates()
-                    },
-            ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
-                    headlineContent = { Text("Copy Coordinates", fontWeight = FontWeight.SemiBold) },
-                    supportingContent = { Text(String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)) },
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onShare()
-                    },
-            ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
-                    headlineContent = { Text("Share Location", fontWeight = FontWeight.SemiBold) },
-                    supportingContent = { Text("Share coordinates & Google Maps link to other apps") },
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onDelete()
-                    },
-            ) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    headlineContent = { Text("Delete Place", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) },
-                    supportingContent = { Text("Remove this place permanently from saved list") },
-                )
+                Surface(
+                    shape = GroupedItemShapes.Bottom,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onDelete()
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        headlineContent = { Text("Delete Place", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) },
+                        supportingContent = { Text("Remove this place permanently from saved list") },
+                    )
+                }
             }
         }
     }

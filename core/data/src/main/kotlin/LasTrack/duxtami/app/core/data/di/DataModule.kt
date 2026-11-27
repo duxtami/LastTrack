@@ -11,6 +11,8 @@ import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.SavedPlacesRepository
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -26,6 +28,12 @@ import javax.inject.Singleton
 @Retention(AnnotationRetention.BINARY)
 annotation class IoDispatcher
 
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE saved_places ADD COLUMN showOnMap INTEGER NOT NULL DEFAULT 1")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class DataBindingsModule {
@@ -40,6 +48,7 @@ object DataProvidersModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): LastTrackDatabase =
         Room.databaseBuilder(context, LastTrackDatabase::class.java, "lasttrack.db")
+            .addMigrations(MIGRATION_3_4)
             .fallbackToDestructiveMigration()
             .build()
 

@@ -112,6 +112,12 @@ fun FormatBadge(format: SourceFormat, isRecorded: Boolean = false, modifier: Mod
     }
 }
 
+fun isRecordedTrack(route: RouteSummary): Boolean =
+    route.fileName.startsWith("rec_") ||
+        route.fileName.startsWith("Track ") ||
+        route.name.startsWith("Track ") ||
+        route.description?.contains("Recorded live in", ignoreCase = true) == true
+
 @Composable
 fun RouteListItem(
     route: RouteSummary,
@@ -120,7 +126,7 @@ fun RouteListItem(
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val points = stringResource(R.string.points_count, Formatters.count(route.stats.pointCount))
-    val isRecorded = route.name.startsWith("Track ") || route.fileName.startsWith("Track ") || route.fileName.startsWith("rec_")
+    val isRecorded = isRecordedTrack(route)
     ListItem(
         modifier = modifier.selectable(selected = false, role = Role.Button, onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

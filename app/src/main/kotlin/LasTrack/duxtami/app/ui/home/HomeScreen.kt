@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun HomeScreen(
     onImportClick: () -> Unit,
+    onOpenMapRecord: () -> Unit = {},
     onOpenRoute: (String) -> Unit,
     onOpenRoutes: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -61,6 +65,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val routes by viewModel.recentRoutes.collectAsStateWithLifecycle()
+    val recordings by viewModel.recentRecordings.collectAsStateWithLifecycle()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -105,7 +110,43 @@ fun HomeScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                item { HeroSection(onImportClick) }
+                item { HeroSection(onImportClick = onImportClick, onRecordClick = onOpenMapRecord) }
+
+                if (recordings.isNotEmpty()) {
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 20.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.FiberManualRecord,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text("Saved Recordings", style = MaterialTheme.typography.titleMedium)
+                            }
+                            TextButton(onClick = onOpenRoutes) { Text(stringResource(R.string.see_all)) }
+                        }
+                    }
+                    itemsIndexed(recordings, key = { _, it -> "rec_${it.id}" }) { idx, rec ->
+                        Surface(
+                            shape = GroupedItemShapes.forIndex(idx, recordings.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            RouteListItem(route = rec, onClick = { onOpenRoute(rec.id) })
+                        }
+                    }
+                }
+
                 item {
                     Row(
                         Modifier
@@ -155,7 +196,10 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroSection(onImportClick: () -> Unit) {
+private fun HeroSection(
+    onImportClick: () -> Unit,
+    onRecordClick: () -> Unit,
+) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -190,10 +234,41 @@ private fun HeroSection(onImportClick: () -> Unit) {
             Text(stringResource(R.string.hero_title), style = MaterialTheme.typography.displaySmall)
             Text(stringResource(R.string.hero_subtitle), style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(4.dp))
-            Button(onClick = onImportClick) {
-                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.size(8.dp))
-                Text(stringResource(R.string.import_route))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onImportClick,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        stringResource(R.string.import_route),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onRecordClick,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Filled.FiberManualRecord,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        "Record Track",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

@@ -101,9 +101,9 @@
     <string name="provider_osm">OpenStreetMap</string>
     <string name="provider_google">Google Maps</string>
     <string name="provider_arcgis">ArcGIS</string>
-    <string name="provider_osm_requirement">Dark Matter HD tiles (Fast OSM dark mode)</string>
+    <string name="provider_osm_requirement">Dark Mode HD tiles (Keyless OpenStreetMap)</string>
     <string name="provider_google_requirement">Official Google Maps HD tiles, Dark, Satellite &amp; Terrain</string>
-    <string name="provider_arcgis_requirement">Official Esri Satellite Hybrid with roads &amp; places</string>
+    <string name="provider_arcgis_requirement">Official Esri World Street, Satellite Hybrid, Topo &amp; Dark</string>
     <string name="availability_ready">Ready</string>
     <string name="availability_not_configured">Not configured</string>
     <string name="availability_unavailable">Unavailable</string>

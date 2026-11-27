@@ -86,6 +86,7 @@ class SavedPlacesRepositoryImpl @Inject constructor(
             reminderNote = reminderNote,
             createdAt = createdAt,
             iconKey = iconKey,
+            showOnMap = showOnMap,
         )
     }
 
@@ -107,6 +108,7 @@ class SavedPlacesRepositoryImpl @Inject constructor(
             reminderNote = reminderNote,
             createdAt = createdAt,
             iconKey = iconKey,
+            showOnMap = showOnMap,
         )
     }
 }

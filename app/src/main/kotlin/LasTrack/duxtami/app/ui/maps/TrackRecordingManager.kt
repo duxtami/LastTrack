@@ -16,6 +16,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -56,7 +57,9 @@ data class RecordingStats(
     val avgSpeedKmh: Double = 0.0,
     val elevationGainMeters: Double = 0.0,
     val currentElevationMeters: Double? = null,
+    val accuracyMeters: Float? = null,
     val pointCount: Int = 0,
+    val waypointCount: Int = 0,
 )
 
 @Singleton
@@ -103,6 +106,8 @@ class TrackRecordingManager @Inject constructor(
 
             if (_status.value == RecordingStatus.RECORDING) {
                 appendPoint(loc)
+            } else if (loc.hasAccuracy()) {
+                _stats.value = _stats.value.copy(accuracyMeters = loc.accuracy)
             }
         }
 
@@ -125,13 +130,19 @@ class TrackRecordingManager @Inject constructor(
                 locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener)
             }
             if (LocationManager.NETWORK_PROVIDER in providers) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, locationListener)
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1500L, 0f, locationListener)
             }
-            val lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val lastNet = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = lastGps ?: lastNet
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
+                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000L, 0f, locationListener)
+            }
+            val best = bestLastKnownLocation()
             if (best != null) {
-                _currentLocation.value = GeoPoint(best.latitude, best.longitude, if (best.hasAltitude()) best.altitude else null, best.time)
+                _currentLocation.value = GeoPoint(
+                    latitude = best.latitude,
+                    longitude = best.longitude,
+                    elevation = if (best.hasAltitude()) best.altitude else null,
+                    timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
+                )
             }
         } catch (_: SecurityException) {
             // Permissions handled by UI launcher
@@ -139,14 +150,30 @@ class TrackRecordingManager @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
+    private fun bestLastKnownLocation(): Location? {
+        if (locationManager == null) return null
+        val candidates = buildList {
+            runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()?.let(::add)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { locationManager.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull()?.let(::add)
+            }
+            runCatching { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()?.let(::add)
+        }
+        return candidates.maxByOrNull { it.time }
+    }
+
+    @SuppressLint("MissingPermission")
     fun getCurrentLocationDirectly(): GeoPoint? {
         if (locationManager == null) return _currentLocation.value
         try {
-            val lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val lastNet = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = lastGps ?: lastNet
+            val best = bestLastKnownLocation()
             if (best != null) {
-                val pt = GeoPoint(best.latitude, best.longitude, if (best.hasAltitude()) best.altitude else null, best.time)
+                val pt = GeoPoint(
+                    latitude = best.latitude,
+                    longitude = best.longitude,
+                    elevation = if (best.hasAltitude()) best.altitude else null,
+                    timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
+                )
                 _currentLocation.value = pt
                 return pt
             }
@@ -158,7 +185,6 @@ class TrackRecordingManager @Inject constructor(
     fun startRecording(): Boolean {
         if (locationManager == null) return false
         _status.value = RecordingStatus.RECORDING
-        _recordedPoints.value = emptyList()
         recordedWaypoints.clear()
         totalDistanceMeters = 0.0
         elevationGainMeters = 0.0
@@ -168,6 +194,30 @@ class TrackRecordingManager @Inject constructor(
         lastTimerTickTime = startTimeMillis
 
         startLocationUpdates()
+        val initialFix = bestLastKnownLocation()
+        val seedPoints = if (initialFix != null) {
+            val seed = GeoPoint(
+                latitude = initialFix.latitude,
+                longitude = initialFix.longitude,
+                elevation = if (initialFix.hasAltitude()) initialFix.altitude else null,
+                timestamp = System.currentTimeMillis(),
+            )
+            lastRecordedElevation = seed.elevation
+            listOf(seed)
+        } else {
+            _currentLocation.value?.let { pt ->
+                lastRecordedElevation = pt.elevation
+                listOf(pt.copy(timestamp = System.currentTimeMillis()))
+            }.orEmpty()
+        }
+        _recordedPoints.value = seedPoints
+        _stats.value = RecordingStats(
+            currentElevationMeters = seedPoints.firstOrNull()?.elevation,
+            accuracyMeters = initialFix?.takeIf { it.hasAccuracy() }?.accuracy,
+            pointCount = seedPoints.size,
+            waypointCount = 0,
+        )
+
         startTimer()
         runCatching { TrackerService.start(context) }
         return true
@@ -193,12 +243,18 @@ class TrackRecordingManager @Inject constructor(
         runCatching { TrackerService.stop(context) }
         _status.value = RecordingStatus.IDLE
         timerJob?.cancel()
+        recordedWaypoints.clear()
         _recordedPoints.value = emptyList()
         _stats.value = RecordingStats()
     }
 
     suspend fun stopAndSave(trackName: String? = null, description: String? = null): GeoRoute? {
-        val points = _recordedPoints.value
+        val rawPoints = _recordedPoints.value
+        val points = if (rawPoints.isNotEmpty()) {
+            rawPoints
+        } else {
+            listOfNotNull(getCurrentLocationDirectly() ?: _currentLocation.value)
+        }
         if (points.isEmpty()) {
             stopAndDiscard()
             return null
@@ -221,33 +277,37 @@ class TrackRecordingManager @Inject constructor(
 
         val waypointsList = ArrayList(recordedWaypoints)
         _parkedBike.value?.let { bike ->
-            waypointsList.add(
-                GeoWaypoint(
-                    latitude = bike.latitude,
-                    longitude = bike.longitude,
-                    name = "Parked Bike",
-                    description = bike.note,
+            if (waypointsList.none { it.name == "Parked Bike" }) {
+                waypointsList.add(
+                    GeoWaypoint(
+                        latitude = bike.latitude,
+                        longitude = bike.longitude,
+                        name = "Parked Bike",
+                        description = bike.note,
+                    )
                 )
-            )
+            }
         }
 
         val computedStats = RouteStatsCalculator.calculate(segments, waypointsList.size)
         val id = UUID.randomUUID().toString()
+        val safeBase = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(32).ifBlank { "track" }
+        val gpxFileName = "rec_${safeBase}_${id.take(6)}.gpx"
+        val finalDesc = description?.trim()?.takeIf { it.isNotEmpty() } ?: "Recorded live in LastTrack"
 
         val route = GeoRoute(
             id = id,
             name = name,
-            sourceFile = "$name.gpx",
+            sourceFile = gpxFileName,
             sourceFormat = SourceFormat.GPX,
             segments = segments,
             waypoints = waypointsList,
-            metadata = RouteMetadata(description = description ?: "Recorded live in LastTrack"),
+            metadata = RouteMetadata(description = finalDesc),
             stats = computedStats,
             createdAt = System.currentTimeMillis(),
         )
 
-        // Write a temporary GPX file to fulfill saveRoute requirement
-        val tempFile = File(context.cacheDir, "rec_$id.gpx")
+        val tempFile = File(context.cacheDir, gpxFileName)
         tempFile.writeText(generateGpx(route))
 
         routeRepository.saveRoute(route, tempFile.absolutePath)
@@ -258,11 +318,11 @@ class TrackRecordingManager @Inject constructor(
     }
 
     fun setParkedBike(note: String = "Parked Bike"): ParkedBikeReminder? {
-        val loc = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: return null
+        val loc = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: getCurrentLocationDirectly() ?: return null
         val reminder = ParkedBikeReminder(
             latitude = loc.latitude,
             longitude = loc.longitude,
-            note = note,
+            note = note.trim().ifEmpty { "Parked Bike" },
             timestamp = System.currentTimeMillis(),
         )
         _parkedBike.value = reminder
@@ -274,6 +334,7 @@ class TrackRecordingManager @Inject constructor(
                 description = reminder.note,
             )
         )
+        _stats.value = _stats.value.copy(waypointCount = recordedWaypoints.size)
         return reminder
     }
 
@@ -281,17 +342,19 @@ class TrackRecordingManager @Inject constructor(
         _parkedBike.value = null
     }
 
-    fun addWaypoint(name: String, description: String? = null) {
-        val loc = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: return
+    fun addWaypoint(name: String, description: String? = null): Boolean {
+        val loc = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: getCurrentLocationDirectly() ?: return false
         recordedWaypoints.add(
             GeoWaypoint(
                 latitude = loc.latitude,
                 longitude = loc.longitude,
-                name = name,
-                description = description,
+                name = name.trim().ifEmpty { "Waypoint ${recordedWaypoints.size + 1}" },
+                description = description?.trim()?.ifEmpty { null },
                 elevation = loc.elevation,
             )
         )
+        _stats.value = _stats.value.copy(waypointCount = recordedWaypoints.size)
+        return true
     }
 
     private fun appendPoint(loc: Location) {
@@ -307,7 +370,15 @@ class TrackRecordingManager @Inject constructor(
 
         if (lastPoint != null) {
             val dist = GeoMath.haversineMeters(lastPoint.latitude, lastPoint.longitude, point.latitude, point.longitude)
-            if (dist < 1.0) return // filter tiny GPS jitter
+            if (dist < 1.5) {
+                if (loc.hasAccuracy()) {
+                    _stats.value = _stats.value.copy(
+                        accuracyMeters = loc.accuracy,
+                        currentElevationMeters = point.elevation ?: _stats.value.currentElevationMeters,
+                    )
+                }
+                return
+            }
             totalDistanceMeters += dist
 
             point.elevation?.let { ele ->
@@ -336,7 +407,9 @@ class TrackRecordingManager @Inject constructor(
             avgSpeedKmh = avgSpeedKmh,
             elevationGainMeters = elevationGainMeters,
             currentElevationMeters = point.elevation,
+            accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null,
             pointCount = updated.size,
+            waypointCount = recordedWaypoints.size,
         )
     }
 
@@ -361,17 +434,17 @@ class TrackRecordingManager @Inject constructor(
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
         sb.append("""<gpx version="1.1" creator="LastTrack" xmlns="http://www.topografix.com/GPX/1/1">""").append("\n")
-        sb.append("  <metadata><name>").append(route.name).append("</name></metadata>\n")
+        sb.append("  <metadata><name>").append(escapeXml(route.name)).append("</name></metadata>\n")
 
         route.waypoints.forEach { wp ->
             sb.append("""  <wpt lat="${wp.latitude}" lon="${wp.longitude}">""").append("\n")
-            sb.append("    <name>").append(wp.name ?: "Waypoint").append("</name>\n")
-            if (wp.description != null) sb.append("    <desc>").append(wp.description).append("</desc>\n")
+            sb.append("    <name>").append(escapeXml(wp.name ?: "Waypoint")).append("</name>\n")
+            if (wp.description != null) sb.append("    <desc>").append(escapeXml(wp.description!!)).append("</desc>\n")
             sb.append("  </wpt>\n")
         }
 
         route.segments.forEach { seg ->
-            sb.append("  <trk>\n    <name>").append(route.name).append("</name>\n    <trkseg>\n")
+            sb.append("  <trk>\n    <name>").append(escapeXml(route.name)).append("</name>\n    <trkseg>\n")
             for (i in 0 until seg.size) {
                 val pt = seg[i]
                 sb.append("""      <trkpt lat="${pt.latitude}" lon="${pt.longitude}">""").append("\n")
@@ -387,4 +460,11 @@ class TrackRecordingManager @Inject constructor(
         sb.append("</gpx>\n")
         return sb.toString()
     }
+
+    private fun escapeXml(input: String): String =
+        input.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
 }

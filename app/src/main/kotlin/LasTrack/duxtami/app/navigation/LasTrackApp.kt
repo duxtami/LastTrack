@@ -348,6 +348,7 @@ private fun AppNavHost(
         composable(Routes.HOME) {
             HomeScreen(
                 onImportClick = onImportClick,
+                onOpenMapRecord = { navController.navigateTopLevel(Routes.MAPS) },
                 onOpenRoute = { navController.navigate(Routes.details(it)) },
                 onOpenRoutes = { navController.navigate(Routes.ROUTES) },
                 onOpenSearch = { navController.navigate(Routes.routesSearch()) { launchSingleTop = true } },

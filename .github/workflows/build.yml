@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Release APK
     runs-on: ubuntu-latest
 
     permissions:
@@ -53,11 +53,7 @@ jobs:
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.keystore
           ls -la release.keystore
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
-
       - name: Build Release APK
-        if: ${{ env.RELEASE_KEYSTORE_BASE64 != '' }}
         env:
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
         run: ./gradlew :app:assembleRelease --stacktrace
@@ -75,16 +71,7 @@ jobs:
             "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk
           fi
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LastTrack-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Upload Release APK Artifact
-        if: ${{ env.RELEASE_KEYSTORE_BASE64 != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: LastTrack-Release-APK

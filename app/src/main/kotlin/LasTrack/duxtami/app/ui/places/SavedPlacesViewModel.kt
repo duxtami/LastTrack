@@ -172,4 +172,11 @@ class SavedPlacesViewModel @Inject constructor(
             repository.deletePlace(id)
         }
     }
+
+    fun setShowOnMap(id: String, showOnMap: Boolean) {
+        viewModelScope.launch {
+            val existing = repository.get(id) ?: return@launch
+            repository.savePlace(existing.copy(showOnMap = showOnMap))
+        }
+    }
 }

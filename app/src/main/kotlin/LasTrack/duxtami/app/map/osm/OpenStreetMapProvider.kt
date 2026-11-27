@@ -6,7 +6,8 @@ import LasTrack.duxtami.app.core.map.MapProvider
 import LasTrack.duxtami.app.core.model.MapProviderId
 
 /**
- * Fast OpenStreetMap dark-mode provider powered by CARTO Dark Matter @2x Retina CDN tiles.
+ * Keyless OpenStreetMap dark-mode provider powered by official OpenStreetMap tiles
+ * rendered through a calibrated dark-mode color matrix.
  */
 class OpenStreetMapProvider : MapProvider {
     override val id: MapProviderId = MapProviderId.OPEN_STREET_MAP
@@ -14,6 +15,6 @@ class OpenStreetMapProvider : MapProvider {
     override val availability: MapAvailability = MapAvailability.Ready
 
     override val basemaps: List<BasemapStyle> = listOf(
-        BasemapStyle("osm_dark", "Dark Matter (Fast HD)"),
+        BasemapStyle("osm_dark", "Dark Mode (OSM HD)"),
     )
 }

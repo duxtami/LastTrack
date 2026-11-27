@@ -67,6 +67,7 @@ object PlaceSearchManager {
     private val overpassEndpoints = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
     // Simple in-memory LRU cache keyed by quantized viewport grid so panning stays snappy
@@ -206,34 +207,47 @@ object PlaceSearchManager {
 
     /**
      * Fetches real named POIs inside the visible map bounding box from OpenStreetMap Overpass API.
+     * Adapts query density by zoom level so Places works across both regional and street zooms.
      */
     suspend fun fetchNearbyPois(
         south: Double,
         west: Double,
         north: Double,
         east: Double,
+        zoom: Double = 15.0,
     ): List<MapPoi> = withContext(Dispatchers.IO) {
-        // Clamp span to keep Overpass queries fast and responsive
         val latSpan = (north - south).coerceAtLeast(0.001)
         val lonSpan = (east - west).coerceAtLeast(0.001)
-        if (latSpan > 0.12 || lonSpan > 0.12) return@withContext emptyList()
+        if (latSpan > 0.65 || lonSpan > 0.65) return@withContext emptyList()
 
-        val cacheKey = "${(south * 200).roundToInt()}_${(west * 200).roundToInt()}_${(north * 200).roundToInt()}_${(east * 200).roundToInt()}"
+        val tier = if (zoom >= 14.2) "street" else "regional"
+        val cacheScale = if (tier == "street") 200 else 50
+        val cacheKey = "${tier}_${(south * cacheScale).roundToInt()}_${(west * cacheScale).roundToInt()}_${(north * cacheScale).roundToInt()}_${(east * cacheScale).roundToInt()}"
         synchronized(poiCacheLock) {
             poiCache[cacheKey]?.let { return@withContext it }
         }
 
         val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
-        val query = "[out:json][timeout:7];(" +
-            "nwr($bbox)[name][amenity];" +
-            "nwr($bbox)[name][shop];" +
-            "nwr($bbox)[name][tourism];" +
-            "nwr($bbox)[name][historic];" +
-            "nwr($bbox)[name][leisure];" +
-            "nwr($bbox)[name][healthcare];" +
-            "nwr($bbox)[name][railway~\"station|halt|subway_entrance\"];" +
-            "nwr($bbox)[name][place~\"suburb|neighbourhood|quarter|village|town\"];" +
-            ");out center 85;"
+        val query = if (tier == "street") {
+            "[out:json][timeout:7];(" +
+                "nwr($bbox)[name][amenity];" +
+                "nwr($bbox)[name][shop];" +
+                "nwr($bbox)[name][tourism];" +
+                "nwr($bbox)[name][historic];" +
+                "nwr($bbox)[name][leisure];" +
+                "nwr($bbox)[name][healthcare];" +
+                "nwr($bbox)[name][railway~\"station|halt|subway_entrance\"];" +
+                "nwr($bbox)[name][place~\"suburb|neighbourhood|quarter|village|town\"];" +
+                ");out center 85;"
+        } else {
+            "[out:json][timeout:7];(" +
+                "nwr($bbox)[name][place~\"city|town|suburb|village\"];" +
+                "nwr($bbox)[name][tourism~\"attraction|museum|viewpoint|theme_park\"];" +
+                "nwr($bbox)[name][railway~\"station\"];" +
+                "nwr($bbox)[name][aeroway=\"aerodrome\"];" +
+                "nwr($bbox)[name][amenity~\"hospital|university|fuel\"];" +
+                ");out center 60;"
+        }
 
         for (endpoint in overpassEndpoints) {
             val parsed = queryOverpass(endpoint, query)

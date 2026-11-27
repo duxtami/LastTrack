@@ -128,7 +128,7 @@ class MapsViewModel @Inject constructor(
         savedPlacesRepository.observeAll(),
         isLoadingPoisState,
     ) { pois, saved, loading ->
-        PoiStateBundle(pois, saved, loading)
+        PoiStateBundle(pois, saved.filter { it.showOnMap }, loading)
     }
 
     val uiState: StateFlow<MapsUiState> = combine(baseMapFlow, recordingStateFlow, poiBundleFlow) { base, rec, poi ->
@@ -162,6 +162,12 @@ class MapsViewModel @Inject constructor(
         }
     }
 
+    fun setShowMapPlaces(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.update { it.copy(showMapPlaces = enabled) }
+        }
+    }
+
     fun refreshVisiblePois(
         south: Double,
         west: Double,
@@ -169,23 +175,24 @@ class MapsViewModel @Inject constructor(
         east: Double,
         zoom: Double,
         showPlaces: Boolean,
+        immediate: Boolean = false,
     ) {
-        if (!showPlaces || zoom < 14.2) {
+        if (!showPlaces || zoom < 11.5) {
             poiFetchJob?.cancel()
             isLoadingPoisState.value = false
-            if (!showPlaces && nearbyPoisState.value.isNotEmpty()) {
-                nearbyPoisState.value = emptyList()
-            } else if (zoom < 13.5 && nearbyPoisState.value.isNotEmpty()) {
-                nearbyPoisState.value = emptyList()
+            if (!showPlaces || zoom < 10.5) {
+                if (nearbyPoisState.value.isNotEmpty()) {
+                    nearbyPoisState.value = emptyList()
+                }
             }
             return
         }
 
         poiFetchJob?.cancel()
         poiFetchJob = viewModelScope.launch {
-            delay(500)
+            if (!immediate) delay(450)
             isLoadingPoisState.value = true
-            val pois = PlaceSearchManager.fetchNearbyPois(south, west, north, east)
+            val pois = PlaceSearchManager.fetchNearbyPois(south, west, north, east, zoom)
             nearbyPoisState.value = pois
             isLoadingPoisState.value = false
         }
@@ -206,6 +213,9 @@ class MapsViewModel @Inject constructor(
         recordingManager.setParkedBike(note)
 
     fun clearParkedBike() = recordingManager.clearParkedBike()
+
+    fun addWaypoint(name: String, description: String? = null): Boolean =
+        recordingManager.addWaypoint(name, description)
 
     fun clearActiveRoute() {
         activeRouteDismissed.value = true
@@ -231,6 +241,7 @@ class MapsViewModel @Inject constructor(
                     isReminderActive = false,
                     reminderNote = null,
                     createdAt = System.currentTimeMillis(),
+                    showOnMap = true,
                 )
             )
         }

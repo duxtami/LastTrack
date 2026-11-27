@@ -63,6 +63,7 @@ class BackupManager @Inject constructor(
             obj.put("description", p.description ?: "")
             obj.put("createdAt", p.createdAt)
             obj.put("iconKey", p.iconKey ?: "")
+            obj.put("showOnMap", p.showOnMap)
             placesArray.put(obj)
         }
         root.put("savedPlaces", placesArray)
@@ -115,6 +116,7 @@ class BackupManager @Inject constructor(
                 val description = obj.optString("description").ifEmpty { null }
                 val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                 val iconKey = obj.optString("iconKey").ifEmpty { null }
+                val showOnMap = obj.optBoolean("showOnMap", true)
 
                 val place = SavedPlace(
                     id = id,
@@ -126,6 +128,7 @@ class BackupManager @Inject constructor(
                     description = description,
                     createdAt = createdAt,
                     iconKey = iconKey,
+                    showOnMap = showOnMap,
                 )
                 savedPlacesRepository.savePlace(place)
                 restoredPlaces++

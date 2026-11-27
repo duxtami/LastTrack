@@ -14,6 +14,6 @@ class LasTrackApplication : Application() {
         config.load(this, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
         config.osmdroidBasePath = File(cacheDir, "osmdroid")
         config.osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
-        config.userAgentValue = packageName
+        config.userAgentValue = "LastTrack/1.0 (Android; LasTrack.duxtami.app)"
     }
 }

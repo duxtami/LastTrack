@@ -17,4 +17,5 @@ data class SavedPlaceEntity(
     val reminderNote: String?,
     val createdAt: Long,
     val iconKey: String? = null,
+    val showOnMap: Boolean = true,
 )

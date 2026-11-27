@@ -8,16 +8,19 @@ import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.MapTileIndex
 
 /**
- * Authentic, high-definition map tile sources with zero placeholder/fake mappings:
+ * Authentic, high-definition, zero-API-key-watermark map tile sources:
  * 1. Google Maps HD (512x512 Retina tiles with &scale=2):
- *    - Standard Places (lyrs=m): Full official Google Maps roads, POIs, buildings & place names
- *    - Dark Mode (lyrs=m + hue-preserving dark color matrix): Crisp Google dark cartography
- *    - Satellite Hybrid (lyrs=y): High-res satellite imagery + roads & place labels
- *    - Terrain & Relief (lyrs=p): Elevation shading, contours, parks & place labels
- * 2. OpenStreetMap (Dark Mode only):
- *    - CARTO Dark Matter @2x Retina (512px, Varnish CDN, ultra-fast dark mode)
- * 3. Esri ArcGIS:
- *    - World Imagery + World Boundaries & Places + World Transportation overlays
+ *    - Standard Places (lyrs=m)
+ *    - Dark Mode (lyrs=m + hue-preserving dark color matrix)
+ *    - Satellite Hybrid (lyrs=y)
+ *    - Terrain & Relief (lyrs=p)
+ * 2. OpenStreetMap (Dark Mode only, zero API key required):
+ *    - Official OpenStreetMap Standard tiles rendered in crisp dark mode
+ * 3. Esri ArcGIS Online (100% official Esri REST services):
+ *    - World Street Map
+ *    - World Imagery + Boundaries & Places + Transportation
+ *    - World Topographic Map
+ *    - Dark Gray Canvas + Reference Labels
  */
 object MapTileSources {
 
@@ -32,7 +35,6 @@ object MapTileSources {
         "https://mt3.google.com/vt/",
     )
 
-    // Google Standard Road & Places HD (Default Google Maps look)
     val GoogleRoadHD = object : OnlineTileSourceBase(
         "GoogleRoadHD", 0, 21, 512, ".png", GoogleSubdomains,
     ) {
@@ -44,7 +46,6 @@ object MapTileSources {
         }
     }
 
-    // Google Satellite Hybrid HD
     val GoogleHybridHD = object : OnlineTileSourceBase(
         "GoogleHybridHD", 0, 21, 512, ".jpg", GoogleSubdomains,
     ) {
@@ -56,7 +57,6 @@ object MapTileSources {
         }
     }
 
-    // Google Terrain & Relief HD
     val GoogleTerrainHD = object : OnlineTileSourceBase(
         "GoogleTerrainHD", 0, 20, 512, ".png", GoogleSubdomains,
     ) {
@@ -69,35 +69,54 @@ object MapTileSources {
     }
 
     // =========================================================================
-    // 2. OpenStreetMap Dark Mode Only — CARTO Dark Matter @2x Retina (Fast CDN)
+    // 2. OpenStreetMap Dark Mode Only (Keyless Official OSM + Dark Filter)
     // =========================================================================
 
-    private val CartoDarkSubdomains = arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-        "https://d.basemaps.cartocdn.com/dark_all/",
+    private val OsmStandardServers = arrayOf(
+        "https://tile.openstreetmap.org/",
     )
 
-    val CartoDarkMatterHD = object : OnlineTileSourceBase(
-        "CartoDarkMatterHD", 0, 20, 512, ".png", CartoDarkSubdomains,
+    val OsmStandard = object : OnlineTileSourceBase(
+        "OsmStandardDark", 0, 19, 256, ".png", OsmStandardServers,
     ) {
         override fun getTileURLString(pMapTileIndex: Long): String {
             val z = MapTileIndex.getZoom(pMapTileIndex)
             val x = MapTileIndex.getX(pMapTileIndex)
             val y = MapTileIndex.getY(pMapTileIndex)
-            return baseUrl + z + "/" + x + "/" + y + "@2x.png"
+            return baseUrl + z + "/" + x + "/" + y + ".png"
         }
     }
 
     // =========================================================================
-    // 3. Authentic Esri ArcGIS Map Services
+    // 3. 100% Authentic Esri ArcGIS Online Map Services
     // =========================================================================
 
     private val EsriServers = arrayOf(
         "https://server.arcgisonline.com/ArcGIS/rest/services/",
         "https://services.arcgisonline.com/ArcGIS/rest/services/",
     )
+
+    val ArcGisWorldStreetMap = object : OnlineTileSourceBase(
+        "ArcGisWorldStreetMap", 0, 19, 256, ".jpg", EsriServers,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + "World_Street_Map/MapServer/tile/" + z + "/" + y + "/" + x
+        }
+    }
+
+    val ArcGisWorldTopoMap = object : OnlineTileSourceBase(
+        "ArcGisWorldTopoMap", 0, 19, 256, ".jpg", EsriServers,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + "World_Topo_Map/MapServer/tile/" + z + "/" + y + "/" + x
+        }
+    }
 
     val ArcGisWorldImagery = object : OnlineTileSourceBase(
         "ArcGisWorldImagery", 0, 19, 256, ".jpg", EsriServers,
@@ -132,6 +151,28 @@ object MapTileSources {
         }
     }
 
+    val ArcGisDarkGrayBase = object : OnlineTileSourceBase(
+        "ArcGisDarkGrayBase", 0, 16, 256, ".jpg", EsriServers,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + "Canvas/World_Dark_Gray_Base/MapServer/tile/" + z + "/" + y + "/" + x
+        }
+    }
+
+    val ArcGisDarkGrayReference = object : OnlineTileSourceBase(
+        "ArcGisDarkGrayReference", 0, 16, 256, ".png", EsriServers,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + "Canvas/World_Dark_Gray_Reference/MapServer/tile/" + z + "/" + y + "/" + x
+        }
+    }
+
     // =========================================================================
     // Resolvers & Dark Mode Hue-Preserving Matrix
     // =========================================================================
@@ -144,25 +185,35 @@ object MapTileSources {
                 else -> GoogleRoadHD
             }
 
-            MapProviderId.OPEN_STREET_MAP -> CartoDarkMatterHD
+            MapProviderId.OPEN_STREET_MAP -> OsmStandard
 
-            MapProviderId.ARCGIS -> ArcGisWorldImagery
+            MapProviderId.ARCGIS -> when (basemapId) {
+                "arcgis_hybrid" -> ArcGisWorldImagery
+                "arcgis_topo" -> ArcGisWorldTopoMap
+                "arcgis_dark" -> ArcGisDarkGrayBase
+                else -> ArcGisWorldStreetMap
+            }
         }
     }
 
     fun resolveOverlays(provider: MapProviderId, basemapId: String?): List<ITileSource> {
         return when (provider) {
-            MapProviderId.ARCGIS -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
+            MapProviderId.ARCGIS -> when (basemapId) {
+                "arcgis_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
+                "arcgis_dark" -> listOf(ArcGisDarkGrayReference)
+                else -> emptyList()
+            }
             else -> emptyList()
         }
     }
 
     fun isDarkFilterRequired(provider: MapProviderId, basemapId: String?): Boolean {
-        return provider == MapProviderId.GOOGLE_MAPS && basemapId == "google_dark"
+        return (provider == MapProviderId.GOOGLE_MAPS && basemapId == "google_dark") ||
+            provider == MapProviderId.OPEN_STREET_MAP
     }
 
     /**
-     * Inverts tile lightness while rotating hue by 180 degrees so Google Maps road tiles
+     * Inverts tile lightness while rotating hue by 180 degrees so light road maps
      * render in crisp dark slate with preserved blue water, green parks, and legible labels.
      */
     fun createGoogleDarkColorFilter(): ColorMatrixColorFilter {
