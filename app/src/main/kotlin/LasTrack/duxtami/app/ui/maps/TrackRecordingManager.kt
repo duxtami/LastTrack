@@ -196,8 +196,8 @@ class TrackRecordingManager @Inject constructor(
 
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
-        if (locationManager == null) return false
-        if (!runCatching { locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return false
+        val manager = locationManager ?: return false
+        if (!runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return false
         if (_status.value != RecordingStatus.IDLE) return false
         try {
             TrackerService.start(context)

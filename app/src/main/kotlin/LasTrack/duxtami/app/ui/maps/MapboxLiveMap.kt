@@ -84,7 +84,7 @@ private class MapboxLayers(view: MapView) {
     val recording = view.annotations.createPolylineAnnotationManager()
     val places = view.annotations.createPointAnnotationManager()
     val locations = view.annotations.createCircleAnnotationManager()
-    val actions = mutableMapOf<Long, () -> Unit>()
+    val actions = mutableMapOf<String, () -> Unit>()
 
     init {
         places.iconAllowOverlap = false

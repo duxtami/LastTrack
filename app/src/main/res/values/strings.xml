@@ -157,7 +157,7 @@
     <string name="storage_local_only_desc">Original files are kept so exports lose nothing. Nothing is uploaded.</string>
     <string name="about_version">Version %1$s</string>
     <string name="about_privacy">Privacy</string>
-    <string name="about_privacy_text">LastTrack stores all routes, tracks, and saved places locally on your device with no accounts, no ads, and no analytics. Network requests are only used for loading map tiles and searching real places via OpenStreetMap / Google Maps.</string>
+    <string name="about_privacy_text">LastTrack stores routes, tracks, and saved places locally on your device. Online maps and place searches contact the selected provider and OpenStreetMap services. Mapbox requires your own public access token and follows the provider privacy terms available through the map attribution controls.</string>
     <string name="about_licenses">Open-source libraries</string>
     <string name="about_licenses_text">LastTrack is built with Kotlin, kotlinx.coroutines, Jetpack Compose, Material 3 Expressive, Google Sans Flex, osmdroid, AndroidX (Navigation, Lifecycle, Room, DataStore) and Dagger Hilt under Apache License 2.0.</string>
 

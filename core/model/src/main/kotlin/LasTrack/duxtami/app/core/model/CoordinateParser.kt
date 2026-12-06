@@ -27,7 +27,7 @@ object CoordinateParser {
     )
 
     private val QUERY_PARAM_REGEX = Pattern.compile(
-        """[?&](?:q|query|ll|sll|daddr|destination|center)=(-?\d{1,2}(?:\.\d+)?)(?:,|%2C|\+)+(-?\d{1,3}(?:\.\d+)?)"""
+        """[?&](?:q|query|ll|sll|daddr|destination|center)=(-?\d{1,2}(?:\.\d+)?)(?:,|%2C|\+|\s)+(-?\d{1,3}(?:\.\d+)?)"""
     )
 
     private val GEO_URI_REGEX = Pattern.compile(

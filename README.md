@@ -1,10 +1,12 @@
 # LastTrack
 
-An offline Android app for importing, storing and inspecting GPX, KML and KMZ routes.
+An Android app for importing, recording, storing and inspecting GPX, KML and KMZ routes.
 Kotlin · Jetpack Compose · Material 3 / Material You · Hilt · Room · DataStore.
 
-**Status: Phase 1-2.** Import, parsing, statistics, storage and the full UI shell work. **No map SDK is included
-yet** (Phase 3+), no API keys are required, and the app declares no INTERNET permission.
+Routes and saved places are stored locally. Online maps include Google and ArcGIS raster layers,
+an AMOLED OpenStreetMap style, and the native Mapbox Maps SDK. Live OpenStreetMap POIs, search
+and detailed place cards work across providers. Recording filters stale fixes, poor accuracy,
+duplicate locations, stationary drift and implausible jumps; pauses create separate GPX segments.
 
 * Application ID / package: `LasTrack.duxtami.app`
 * minSdk 26, compile/target SDK 35, Gradle Kotlin DSL, Java/Kotlin 17
@@ -32,9 +34,9 @@ Dependency versions are pinned in `gradle/libs.versions.toml`. They are delibera
                 RouteStatsCalculator, RouteBinaryCodec, FormatDetector
 :core:data      Android library. Room, DataStore, file storage, RouteImporter, RouteRepositoryImpl
 :core:map       Pure Kotlin. MapProvider, MapState, BasemapStyle, MapAvailability, MapProviderRegistry
-:map:google     Placeholder MapProvider (reports NotConfigured). No SDK.
-:map:mapbox     Placeholder MapProvider (reports NotConfigured). No SDK.
-:map:arcgis     Placeholder MapProvider (reports NotConfigured). No SDK.
+:map:google     Google raster basemap definitions rendered with osmdroid
+:map:arcgis     ArcGIS raster basemap definitions rendered with osmdroid
+:app           Also contains OpenStreetMap and native Mapbox renderers
 ```
 
 Dependency direction: `app -> data -> parser -> model`, `app -> map:* -> core:map -> model`.
@@ -94,39 +96,35 @@ cannot hide there. Invalid/truncated archives and archives without a KML produce
 
 Unsupported KML geometry (polygons, models, network links, overlays) is skipped, not fatal.
 
-## What works in Phase 1-2
+## Maps, sharing and recording
 
-Bottom navigation (rail on wide screens): Home, Routes, Maps, Settings, plus Route Details. System file picker import
-with a progress dialog and Material 3 error dialogs. Recent routes, route library with search, format chips,
-rename / delete / share / export. Route details with statistics. Theme (system/light/dark), dynamic color, AMOLED,
-edge-to-edge. The other map settings are stored in DataStore and shown in Settings. The Maps screen lets you choose
-Google Maps / Mapbox / ArcGIS and honestly shows "Not configured"; there is no fake map.
+Home, Maps and Saved Places are the main navigation tabs. Settings persists the selected provider,
+style and map controls. Saved places support custom icons, persistent marker colors and backups.
+GPX/KML/KMZ files can be opened or shared into the app, including multiple shared attachments.
+Shared Google Maps links resolve coordinates and can be inspected on the selected map or saved.
 
 ## Intentionally postponed
 
-Map SDKs and rendering, offline maps, route editing, elevation chart, GPX/KML/KMZ conversion on export (export
-currently writes the original format), cloud sync, accounts, social features, analytics, ads.
+Offline region downloads, route editing, elevation charts, format conversion on export, and cloud sync.
 
-## Phase 3: adding Google Maps
+## Mapbox and real 3D
 
-1. `:map:google` gains the Maps Compose dependency and a Secrets Gradle Plugin entry for `MAPS_API_KEY`
-   (read from `local.properties`, never committed). Add `INTERNET` to that module's manifest.
-2. Extend `MapProvider` in `:core:map` with a `@Composable fun Content(state: MapState, route: RouteGeometry?, ...)`
-   (making `:core:map` an Android library with only `compose.runtime`, still SDK-free).
-3. `GoogleMapProvider.availability` becomes `Ready` when a key is present, otherwise `NotConfigured`.
-4. The Maps screen asks the repository for `getRoutePoints(id)`, simplifies geometry for display
-   (Ramer-Douglas-Peucker; export still uses the original file), and passes it to the provider.
-5. Route statistics already exist, so Phase 3 only needs rendering, camera fit and markers.
+Open **Settings → Mapbox & Studio** and enter your own public `pk.` access token.
+Optionally enter a published `mapbox://styles/username/style-id` URI and select the Studio basemap.
+The 3D control uses native camera pitch, DEM terrain and buildings with the Mapbox renderer.
+Standard, Dark, Outdoors and Satellite Streets styles are included. Mapbox requires network access
+and a valid account token; it is not silently replaced with raster tiles when disconnected.
 
-## Later: Mapbox and ArcGIS
+## GitHub builds
 
-Same pattern: each provider module adds only its own SDK and credentials (Mapbox secret download token and access
-token; ArcGIS Maven repo and API key), implements `MapProvider`, and is registered in `MapModule`. No other module
-changes. Basemap ids stay provider-specific; switching provider resets to that provider's default.
+Pushes to `main` run model, parser, provider and app unit tests, then build the release APK on GitHub Actions.
+Existing release signing secrets sign the APK and `apksigner` verifies it before artifact upload.
+An optional `MAPBOX_ACCESS_TOKEN` repository secret can preconfigure a public token in the APK;
+the in-app token field works without a build secret. No local Android build is required.
 
 ## Tests
 
-* `:core:model` - search/filter logic, format lookup
+* `:core:model` - search/filter logic, coordinate parsing and recording fix quality
 * `:core:parser` - GPX, KML, gx:Track, KMZ extraction, invalid/empty/malformed files, zip slip, zip bombs, entry /
   size / ratio limits, distance, elevation, duration/speed, statistics, codec round-trip and corruption,
   120,000-point streaming + progress + cancellation
