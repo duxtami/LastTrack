@@ -68,7 +68,9 @@ class MapboxController(private val view: MapView) {
     fun fit(geometry: RouteGeometry?) {
         val points = geometry?.segments.orEmpty().flatMap { segment -> segment.points().map { Point.fromLngLat(it.longitude, it.latitude) }.toList() }
         if (points.isEmpty()) return
-        view.mapboxMap.setCamera(view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null))
+        view.post {
+            view.mapboxMap.setCamera(view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null))
+        }
     }
 
     fun viewport(): Pair<BoundingBox, Double> {
@@ -98,6 +100,7 @@ fun MapboxLiveMap(
     basemapId: String?,
     geometry: RouteGeometry?,
     recordedPoints: List<GeoPoint>,
+    recordedSegmentStarts: List<Int>,
     currentLocation: GeoPoint?,
     parkedBike: ParkedBikeReminder?,
     nearbyPois: List<MapPoi>,
@@ -208,11 +211,15 @@ fun MapboxLiveMap(
     LaunchedEffect(mapView, geometry, preferences.autoFitRoute) {
         if (preferences.autoFitRoute) controller.fit(geometry)
     }
-    LaunchedEffect(layers, styleRevision, recordedPoints) {
+    LaunchedEffect(layers, styleRevision, recordedPoints, recordedSegmentStarts) {
         val manager = layers?.recording ?: return@LaunchedEffect
         manager.deleteAll()
-        if (recordedPoints.size >= 2) manager.create(PolylineAnnotationOptions()
-            .withPoints(recordedPoints.map { Point.fromLngLat(it.longitude, it.latitude) }).withLineColor("#FF1744").withLineWidth(5.0))
+        (recordedSegmentStarts + recordedPoints.size).zipWithNext().forEach { (start, end) ->
+            if (start >= 0 && end <= recordedPoints.size && end - start >= 2) {
+                manager.create(PolylineAnnotationOptions().withPoints(recordedPoints.subList(start, end)
+                    .map { Point.fromLngLat(it.longitude, it.latitude) }).withLineColor("#FF1744").withLineWidth(5.0))
+            }
+        }
     }
     LaunchedEffect(layers, styleRevision, nearbyPois, savedPlaces, preferences.showMapPlaces, basemapId) {
         val overlays = layers ?: return@LaunchedEffect

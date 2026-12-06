@@ -438,6 +438,7 @@ fun MapsScreen(
                     MapboxLiveMap(
                         modifier = Modifier.fillMaxSize(), basemapId = state.basemap?.id,
                         geometry = state.routeGeometry, recordedPoints = state.recordedPoints,
+                        recordedSegmentStarts = state.recordedSegmentStarts,
                         currentLocation = state.currentLocation, parkedBike = state.parkedBike,
                         nearbyPois = state.nearbyPois, savedPlaces = state.savedPlaces,
                         selectedPlace = selectedPlace, preferences = state.preferences,
@@ -464,6 +465,7 @@ fun MapsScreen(
                 basemapId = state.basemap?.id,
                 geometry = state.routeGeometry,
                 recordedPoints = state.recordedPoints,
+                recordedSegmentStarts = state.recordedSegmentStarts,
                 parkedBike = state.parkedBike,
                 nearbyPois = state.nearbyPois,
                 savedPlaces = state.savedPlaces,
@@ -1790,6 +1792,7 @@ fun LiveMapView(
     basemapId: String?,
     geometry: RouteGeometry?,
     recordedPoints: List<GeoPoint>,
+    recordedSegmentStarts: List<Int>,
     parkedBike: ParkedBikeReminder?,
     nearbyPois: List<MapPoi>,
     savedPlaces: List<SavedPlace>,
@@ -1816,6 +1819,11 @@ fun LiveMapView(
     }
 
     val arrowBitmap = remember(context) { createNavigationArrowBitmap(context) }
+    val markerBitmaps = remember(context) {
+        object : android.util.LruCache<String, Bitmap>(4 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+        }
+    }
     val dotBitmap = remember(context) { createPersonDotBitmap(context) }
 
     val dynamicOverlayFolder = remember { FolderOverlay() }
@@ -2013,7 +2021,8 @@ fun LiveMapView(
 
         if (preferences.showMapPlaces) {
             nearbyPois.forEach { poi ->
-                val bmp = createPoiBadgeBitmap(context, poi.name, poi.group, isDarkMap)
+                val bitmapKey = "poi:${poi.name}:${poi.group}:$isDarkMap"
+                val bmp = markerBitmaps.get(bitmapKey) ?: createPoiBadgeBitmap(context, poi.name, poi.group, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
                 val marker = Marker(mapView).apply {
                     position = OsmGeoPoint(poi.latitude, poi.longitude)
                     icon = BitmapDrawable(context.resources, bmp)
@@ -2029,7 +2038,8 @@ fun LiveMapView(
 
         savedPlaces.forEach { place ->
             val iconVector = PlaceIcons.resolve(place.iconKey, place.category)
-            val bmp = createSavedPlaceBadgeBitmap(context, place, iconVector, isDarkMap)
+            val bitmapKey = "saved:$place:$isDarkMap"
+            val bmp = markerBitmaps.get(bitmapKey) ?: createSavedPlaceBadgeBitmap(context, place, iconVector, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
             val marker = Marker(mapView).apply {
                 position = OsmGeoPoint(place.latitude, place.longitude)
                 icon = BitmapDrawable(context.resources, bmp)
@@ -2113,19 +2123,23 @@ fun LiveMapView(
         currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
     }
 
-    LaunchedEffect(recordedPoints, parkedBike, selectedPlace) {
+    LaunchedEffect(recordedPoints, recordedSegmentStarts, parkedBike, selectedPlace) {
         dynamicOverlayFolder.items.clear()
         val density = context.resources.displayMetrics.density
 
         if (recordedPoints.size >= 2) {
-            val recPolyline = Polyline(mapView).apply {
-                outlinePaint.color = android.graphics.Color.parseColor("#FF1744")
-                outlinePaint.strokeWidth = 6f * density
-                outlinePaint.strokeCap = Paint.Cap.ROUND
-                outlinePaint.strokeJoin = Paint.Join.ROUND
-                setPoints(recordedPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
+            (recordedSegmentStarts + recordedPoints.size).zipWithNext().forEach { (start, end) ->
+                if (start >= 0 && end <= recordedPoints.size && end - start >= 2) {
+                    val recPolyline = Polyline(mapView).apply {
+                        outlinePaint.color = android.graphics.Color.parseColor("#FF1744")
+                        outlinePaint.strokeWidth = 6f * density
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                        setPoints(recordedPoints.subList(start, end).map { OsmGeoPoint(it.latitude, it.longitude) })
+                    }
+                    dynamicOverlayFolder.add(recPolyline)
+                }
             }
-            dynamicOverlayFolder.add(recPolyline)
 
             val last = recordedPoints.last()
             dynamicOverlayFolder.add(

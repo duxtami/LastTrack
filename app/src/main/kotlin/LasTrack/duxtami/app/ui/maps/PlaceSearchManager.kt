@@ -3,6 +3,8 @@ package LasTrack.duxtami.app.ui.maps
 import LasTrack.duxtami.app.core.model.PlaceCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -254,7 +256,9 @@ object PlaceSearchManager {
         }
 
         for (endpoint in overpassEndpoints) {
+            currentCoroutineContext().ensureActive()
             val parsed = queryOverpass(endpoint, query)
+            currentCoroutineContext().ensureActive()
             if (parsed != null) {
                 synchronized(poiCacheLock) {
                     poiCache[cacheKey] = System.currentTimeMillis() to parsed

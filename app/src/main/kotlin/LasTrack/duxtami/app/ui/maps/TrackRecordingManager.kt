@@ -98,6 +98,7 @@ class TrackRecordingManager @Inject constructor(
     private var lastRecordedElevation: Double? = null
     private val fixFilter = RecordingFixFilter()
     private val segmentStarts = mutableListOf(0)
+    val recordedSegmentStarts: List<Int> get() = segmentStarts.toList()
     private var pendingSegment = false
     private var lastAcceptedLocation: Location? = null
     private var updatesStarted = false

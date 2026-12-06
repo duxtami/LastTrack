@@ -625,7 +625,7 @@ fun SettingsScreen(
             title = stringResource(R.string.setting_default_provider),
             options = MapProviderId.entries.map { it to providerName(it) },
             selected = prefs.mapProvider,
-            onSelect = { p -> viewModel.update { it.copy(mapProvider = p, basemapId = DEFAULT_BASEMAP_ID) } },
+            onSelect = { provider -> viewModel.update { if (it.mapProvider == provider) it else it.copy(mapProvider = provider, basemapId = DEFAULT_BASEMAP_ID) } },
             onDismiss = { dialog = null },
         )
         SettingsDialog.BASEMAP -> ChoiceDialog(
