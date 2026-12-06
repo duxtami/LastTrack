@@ -5,6 +5,19 @@ import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class CoordinateParserTest {
+    @Test fun choosesPlaceCoordinatesOverCameraCenter() {
+        val parsed = CoordinateParser.parse("https://www.google.com/maps/place/Test/@28.5,77.1,15z/data=!3d28.6129!4d77.2295")!!
+        assertEquals(28.6129, parsed.latitude, 0.00001)
+        assertEquals(77.2295, parsed.longitude, 0.00001)
+    }
+
+    @Test fun parsesEncodedQueriesAndGeoSearch() {
+        val encoded = CoordinateParser.parse("https://www.google.com/maps?query=28.6129%2C%2077.2295")!!
+        assertEquals(28.6129, encoded.latitude, 0.00001)
+        val geo = CoordinateParser.parse("geo:0,0?q=28.6129,77.2295(India+Gate)")!!
+        assertEquals(28.6129, geo.latitude, 0.00001)
+        assertEquals(77.2295, geo.longitude, 0.00001)
+    }
 
     @Test
     fun parsesDecimalPairWithComma() {

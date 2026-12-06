@@ -454,9 +454,9 @@ fun SavedPlacesScreen(
                 }
             },
             onAddCustomLabel = viewModel::addCustomLabel,
-            onSubmit = { name, coords, category, customLabel, desc, imgUri, _, iconKey ->
+            onSubmit = { name, coords, category, customLabel, desc, imgUri, _, iconKey, iconColor ->
                 scope.launch {
-                    val ok = viewModel.addPlaceAsync(name, coords, category, customLabel, desc, imgUri, iconKey)
+                    val ok = viewModel.addPlaceAsync(name, coords, category, customLabel, desc, imgUri, iconKey, iconColor)
                     if (ok) {
                         Toast.makeText(context, R.string.place_saved_success, Toast.LENGTH_SHORT).show()
                         showAddDialog = false
@@ -482,13 +482,14 @@ fun SavedPlacesScreen(
             initialDesc = place.description.orEmpty(),
             initialImageUri = place.imagePath,
             initialIconKey = place.iconKey,
+            initialIconColor = place.iconColor,
             availableCustomLabels = state.availableCustomLabels,
             onDismiss = { editingPlace = null },
             onRequestLocation = { onLocationReady ->
                 fetchAndSetCurrentLocation(context, onLocationReady)
             },
             onAddCustomLabel = viewModel::addCustomLabel,
-            onSubmit = { name, coords, category, customLabel, desc, imgUri, removeImg, iconKey ->
+            onSubmit = { name, coords, category, customLabel, desc, imgUri, removeImg, iconKey, iconColor ->
                 scope.launch {
                     val ok = viewModel.updatePlaceAsync(
                         id = place.id,
@@ -500,6 +501,7 @@ fun SavedPlacesScreen(
                         imageUri = imgUri,
                         removeImage = removeImg,
                         iconKey = iconKey,
+                        iconColor = iconColor,
                     )
                     if (ok) {
                         Toast.makeText(context, "Place updated successfully", Toast.LENGTH_SHORT).show()
@@ -663,7 +665,7 @@ fun SavedPlaceCard(
                             Icon(
                                 PlaceIcons.resolve(place.iconKey, place.category),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -914,7 +916,7 @@ fun PlaceActionBottomSheet(
                             Icon(
                                 PlaceIcons.resolve(place.iconKey, place.category),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(26.dp),
                             )
                         }
@@ -1162,6 +1164,7 @@ fun PlaceFormBottomSheet(
     initialDesc: String = "",
     initialImageUri: String? = null,
     initialIconKey: String? = null,
+    initialIconColor: Int? = null,
     availableCustomLabels: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onRequestLocation: ((latitude: Double, longitude: Double) -> Unit) -> Unit,
@@ -1175,6 +1178,7 @@ fun PlaceFormBottomSheet(
         imgUri: String?,
         removeImage: Boolean,
         iconKey: String?,
+        iconColor: Int?,
     ) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1186,6 +1190,7 @@ fun PlaceFormBottomSheet(
     var customLabelInput by remember { mutableStateOf(initialCustomLabel.orEmpty()) }
     var isCustomSelected by remember { mutableStateOf(!initialCustomLabel.isNullOrBlank()) }
     var selectedIconKey by remember { mutableStateOf(initialIconKey) }
+    var selectedIconColor by remember { mutableStateOf(initialIconColor) }
     var description by remember { mutableStateOf(initialDesc) }
     var selectedImageUri by remember { mutableStateOf(initialImageUri) }
     var removeExistingImage by remember { mutableStateOf(false) }
@@ -1391,6 +1396,28 @@ fun PlaceFormBottomSheet(
                 }
             }
 
+            Text("Map icon color", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val colors = listOf<Int?>(null, 0xFF1565C0.toInt(), 0xFFD81B60.toInt(), 0xFF7E57C2.toInt(), 0xFF00897B.toInt(), 0xFFEF6C00.toInt(), 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFFFFC107.toInt())
+                colors.forEach { colorValue ->
+                    Surface(
+                        onClick = { selectedIconColor = colorValue },
+                        shape = CircleShape,
+                        color = colorValue?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (selectedIconColor == colorValue) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (colorValue == null) Text("Auto", style = MaterialTheme.typography.labelSmall)
+                            else if (selectedIconColor == colorValue) Icon(Icons.Filled.Check, contentDescription = "Selected color", tint = Color.White)
+                        }
+                    }
+                }
+            }
+
             // Description / Note
             OutlinedTextField(
                 value = description,
@@ -1458,6 +1485,7 @@ fun PlaceFormBottomSheet(
                         selectedImageUri,
                         removeExistingImage,
                         selectedIconKey,
+                        selectedIconColor,
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),

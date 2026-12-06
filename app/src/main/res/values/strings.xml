@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="provider_mapbox">Mapbox</string>
+    <string name="provider_mapbox_requirement">Native vector maps, Studio styles and real 3D terrain. Requires your Mapbox public token.</string>
     <string name="app_name">LastTrack</string>
 
     <!-- Navigation -->

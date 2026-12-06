@@ -45,11 +45,23 @@ class ImportViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     private var job: Job? = null
+    private val pendingImports = Channel<String>(Channel.UNLIMITED)
+
+    init {
+        viewModelScope.launch {
+            for (uri in pendingImports) {
+                job = launch { performImport(uri) }
+                job?.join()
+            }
+        }
+    }
 
     fun import(uri: String) {
-        job?.cancel()
+        pendingImports.trySend(uri)
+    }
+
+    private suspend fun performImport(uri: String) {
         _state.value = ImportUiState.InProgress(ImportStage.READING)
-        job = viewModelScope.launch {
             repository.importRoute(uri).collect { progress ->
                 when (progress) {
                     ImportProgress.Reading -> _state.value = ImportUiState.InProgress(ImportStage.READING)
@@ -65,7 +77,6 @@ class ImportViewModel @Inject constructor(
                     is ImportProgress.Failed -> _state.value = ImportUiState.Failed(progress.error)
                 }
             }
-        }
     }
 
     /** Cancels a running import (its partial files are removed by the repository) or clears an error. */

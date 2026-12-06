@@ -40,13 +40,20 @@ class MainViewModel @Inject constructor(preferences: PreferencesRepository) : Vi
 
     private val _sharedFileUri = MutableStateFlow<String?>(null)
     val sharedFileUri: StateFlow<String?> = _sharedFileUri
+    private val queuedFiles = java.util.ArrayDeque<String>()
 
     fun setSharedPlaceInput(input: String?) {
         _sharedPlaceInput.value = input
     }
 
     fun setSharedFileUri(uri: String?) {
-        _sharedFileUri.value = uri
+        if (uri == null) {
+            _sharedFileUri.value = queuedFiles.pollFirst()
+        } else if (_sharedFileUri.value == null) {
+            _sharedFileUri.value = uri
+        } else {
+            queuedFiles.addLast(uri)
+        }
     }
 }
 
@@ -58,7 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
         setContent { Root() }
     }
 
@@ -74,6 +81,17 @@ class MainActivity : ComponentActivity() {
         val type = intent.type
 
         // 1. Direct map file share / open (GPX, KML, KMZ, GeoJSON) via Share Sheet or file manager
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val streams = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            val uris = streams.orEmpty() + (0 until (intent.clipData?.itemCount ?: 0)).mapNotNull { intent.clipData?.getItemAt(it)?.uri }
+            uris.distinct().filter { it.scheme in listOf("content", "file") }.forEach { mainViewModel.setSharedFileUri(it.toString()) }
+            return
+        }
         if (action == Intent.ACTION_SEND) {
             val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -82,7 +100,7 @@ class MainActivity : ComponentActivity() {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
             } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
 
-            if (streamUri != null) {
+            if (streamUri != null && streamUri.scheme in listOf("content", "file")) {
                 mainViewModel.setSharedFileUri(streamUri.toString())
                 return
             }
@@ -90,7 +108,7 @@ class MainActivity : ComponentActivity() {
             val dataUri = intent.data
             if (dataUri != null) {
                 val path = dataUri.path?.lowercase().orEmpty()
-                val isMapFile = path.endsWith(".gpx") || path.endsWith(".kml") ||
+                val isMapFile = dataUri.scheme in listOf("content", "file") || path.endsWith(".gpx") || path.endsWith(".kml") ||
                     path.endsWith(".kmz") || path.endsWith(".geojson") ||
                     type?.contains("gpx") == true || type?.contains("kml") == true ||
                     type?.contains("kmz") == true || type?.contains("octet-stream") == true
@@ -104,7 +122,8 @@ class MainActivity : ComponentActivity() {
         // 2. Shared text / Google Maps URL / coordinates
         val text = when (action) {
             Intent.ACTION_SEND -> {
-                intent.getStringExtra(Intent.EXTRA_TEXT)
+                intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             }
             Intent.ACTION_VIEW -> {

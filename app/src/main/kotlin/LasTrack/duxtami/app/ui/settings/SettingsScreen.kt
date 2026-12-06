@@ -12,6 +12,7 @@ import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.ChoiceDialog
 import LasTrack.duxtami.app.ui.maps.providerName
 import LasTrack.duxtami.app.ui.maps.providerRequirement
+import LasTrack.duxtami.app.ui.maps.MapboxSetupDialog
 import LasTrack.duxtami.app.ui.settings.backup.BackupRestoreScreen
 import android.os.Build
 import android.text.format.Formatter
@@ -130,6 +131,14 @@ fun SettingsScreen(
         return
     }
 
+    var showMapboxSetup by remember { mutableStateOf(false) }
+    if (showMapboxSetup) {
+        MapboxSetupDialog(
+            preferences = prefs,
+            onSave = { token, style -> viewModel.update { it.copy(mapboxAccessToken = token, mapboxStyleUri = style) } },
+            onDismiss = { showMapboxSetup = false },
+        )
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -271,6 +280,13 @@ fun SettingsScreen(
                 // 2. Maps & Live Places
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_maps)) {
+                    ExpressiveValueRow(
+                        icon = Icons.Filled.Layers,
+                        title = "Mapbox & Studio",
+                        value = if (prefs.mapboxAccessToken.isNotBlank()) "Connected · configure styles" else "Connect a public access token",
+                        shape = GroupedItemShapes.Top,
+                        onClick = { showMapboxSetup = true },
+                    )
                     ExpressiveValueRow(
                         icon = Icons.Filled.Map,
                         title = stringResource(R.string.setting_default_provider),
@@ -664,11 +680,10 @@ private fun ExpressiveValueRow(
     onClick: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),

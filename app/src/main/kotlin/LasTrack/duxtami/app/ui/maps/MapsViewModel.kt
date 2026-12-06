@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import javax.inject.Inject
 
 data class ProviderOption(val id: MapProviderId, val availability: MapAvailability)
@@ -146,8 +147,18 @@ class MapsViewModel @Inject constructor(
 
     fun selectProvider(id: MapProviderId) {
         viewModelScope.launch {
-            preferences.update { it.copy(mapProvider = id, basemapId = DEFAULT_BASEMAP_ID) }
+            preferences.update { if (it.mapProvider == id) it else it.copy(mapProvider = id, basemapId = DEFAULT_BASEMAP_ID) }
         }
+    }
+
+    fun configureMapbox(token: String, style: String) {
+        viewModelScope.launch {
+            preferences.update { it.copy(mapboxAccessToken = token, mapboxStyleUri = style, mapProvider = MapProviderId.MAPBOX) }
+        }
+    }
+
+    fun toggle3d() {
+        viewModelScope.launch { preferences.update { it.copy(map3d = !it.map3d) } }
     }
 
     fun selectBasemap(id: String) {
@@ -193,6 +204,7 @@ class MapsViewModel @Inject constructor(
             if (!immediate) delay(450)
             isLoadingPoisState.value = true
             val pois = PlaceSearchManager.fetchNearbyPois(south, west, north, east, zoom)
+            ensureActive()
             nearbyPoisState.value = pois
             isLoadingPoisState.value = false
         }

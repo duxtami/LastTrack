@@ -186,6 +186,7 @@ object MapTileSources {
             }
 
             MapProviderId.OPEN_STREET_MAP -> OsmStandard
+            MapProviderId.MAPBOX -> OsmStandard
 
             MapProviderId.ARCGIS -> when (basemapId) {
                 "arcgis_hybrid" -> ArcGisWorldImagery
@@ -236,4 +237,13 @@ object MapTileSources {
         hueRotate180.preConcat(invert)
         return ColorMatrixColorFilter(hueRotate180)
     }
+
+    fun createOsmBlackColorFilter(): ColorMatrixColorFilter = ColorMatrixColorFilter(
+        floatArrayOf(
+            -0.238f, -0.801f, -0.081f, 0f, 270f,
+            -0.238f, -0.801f, -0.081f, 0f, 270f,
+            -0.238f, -0.801f, -0.081f, 0f, 270f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    )
 }

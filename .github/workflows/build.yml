@@ -24,6 +24,7 @@ jobs:
       RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
       RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
       RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
 
     steps:
       - name: Checkout repository
@@ -56,7 +57,7 @@ jobs:
       - name: Build Release APK
         env:
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :core:model:test :core:parser:test :core:map:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
 
       - name: Verify Signed Release APK
         if: ${{ env.RELEASE_KEYSTORE_BASE64 != '' }}

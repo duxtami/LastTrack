@@ -15,15 +15,15 @@ object CoordinateParser {
     )
 
     private val DECIMAL_REGEX = Pattern.compile(
-        """(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)"""
+        """(?<![\d.])(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)(?![\d.])"""
     )
 
     private val GOOGLE_MAPS_AT_REGEX = Pattern.compile(
-        """@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)"""
+        """@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)"""
     )
 
     private val GOOGLE_MAPS_3D4D_REGEX = Pattern.compile(
-        """!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)"""
+        """!3d(-?\d{1,2}(?:\.\d+)?)[!]4d(-?\d{1,3}(?:\.\d+)?)"""
     )
 
     private val QUERY_PARAM_REGEX = Pattern.compile(
@@ -52,7 +52,18 @@ object CoordinateParser {
             textWithoutUrl.lines().firstOrNull()?.trim()?.ifEmpty { null }
         } else null
 
-        val toParse = extractedUrl ?: trimmed
+        val toParse = runCatching { URLDecoder.decode(extractedUrl ?: trimmed, "UTF-8") }.getOrDefault(extractedUrl ?: trimmed)
+        val precise = GOOGLE_MAPS_3D4D_REGEX.matcher(toParse)
+        if (precise.find()) {
+            val latitude = precise.group(1)?.toDoubleOrNull()
+            val longitude = precise.group(2)?.toDoubleOrNull()
+            if (latitude != null && longitude != null && isValid(latitude, longitude)) {
+                return ParsedCoordinates(latitude, longitude, extractNameFromUrl(toParse) ?: surroundingText)
+            }
+        }
+        if (toParse.startsWith("geo:") && toParse.contains("?q=")) {
+            parse(toParse.substringAfter("?q="))?.let { return it }
+        }
 
         // 1. Try Google Maps @lat,lng
         val atMatcher = GOOGLE_MAPS_AT_REGEX.matcher(toParse)
@@ -140,6 +151,7 @@ object CoordinateParser {
         var extractedTitle: String? = null
 
         for (i in 0..5) {
+            if (parse(current) != null) break
             try {
                 val conn = (URI(current).toURL().openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
@@ -163,9 +175,14 @@ object CoordinateParser {
                 } else if (code == 200) {
                     // Check HTML content for redirect meta or og:url / og:image
                     val bodySnippet = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
-                        val buffer = CharArray(32768)
-                        val read = reader.read(buffer)
-                        if (read > 0) String(buffer, 0, read) else ""
+                        val snippet = StringBuilder()
+                        val buffer = CharArray(8192)
+                        while (snippet.length < 262144) {
+                            val count = reader.read(buffer, 0, minOf(buffer.size, 262144 - snippet.length))
+                            if (count < 0) break
+                            snippet.append(buffer, 0, count)
+                        }
+                        snippet.toString()
                     }
                     conn.disconnect()
 
@@ -174,7 +191,7 @@ object CoordinateParser {
                     if (refreshMatch.find()) {
                         val newUrl = refreshMatch.group(1)
                         if (!newUrl.isNullOrBlank()) {
-                            current = newUrl
+                            current = URI(current).resolve(newUrl.replace("&amp;", "&")).toString()
                             continue
                         }
                     }
@@ -216,6 +233,8 @@ object CoordinateParser {
                         val lon = centerMatch.group(2)
                         current = "$current?center=$lat,$lon"
                     }
+                    val embedded = GOOGLE_MAPS_3D4D_REGEX.matcher(bodySnippet.replace("\\u0021", "!"))
+                    if (embedded.find()) current = "https://maps.google.com/?q=${embedded.group(1)},${embedded.group(2)}"
 
                     break
                 }

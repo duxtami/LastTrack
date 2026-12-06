@@ -306,10 +306,10 @@ fun LasTrackApp(
                                     navController.navigate("maps?lat=${parsed.latitude}&lon=${parsed.longitude}&title=$encTitle") {
                                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                         launchSingleTop = true
-                                        restoreState = true
+                                        restoreState = false
                                     }
                                 } else {
-                                    navController.navigateTopLevel(Routes.MAPS)
+                                    snackbar.showSnackbar("Could not resolve this map link. Share the full Google Maps link or coordinates.")
                                 }
                             }
                         },

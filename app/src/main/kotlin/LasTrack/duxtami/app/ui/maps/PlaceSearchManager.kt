@@ -41,6 +41,7 @@ data class PlaceDetails(
     val cuisine: String? = null,
     val operatorName: String? = null,
     val wheelchair: String? = null,
+    val details: String? = null,
 )
 
 data class MapPoi(
@@ -58,6 +59,7 @@ data class MapPoi(
     val cuisine: String? = null,
     val operatorName: String? = null,
     val wheelchair: String? = null,
+    val details: String? = null,
 )
 
 object PlaceSearchManager {
@@ -72,8 +74,8 @@ object PlaceSearchManager {
 
     // Simple in-memory LRU cache keyed by quantized viewport grid so panning stays snappy
     private val poiCacheLock = Any()
-    private val poiCache = object : LinkedHashMap<String, List<MapPoi>>(24, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MapPoi>>?): Boolean = size > 24
+    private val poiCache = object : LinkedHashMap<String, Pair<Long, List<MapPoi>>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<MapPoi>>>?): Boolean = size > 24
     }
 
     suspend fun search(
@@ -224,7 +226,9 @@ object PlaceSearchManager {
         val cacheScale = if (tier == "street") 200 else 50
         val cacheKey = "${tier}_${(south * cacheScale).roundToInt()}_${(west * cacheScale).roundToInt()}_${(north * cacheScale).roundToInt()}_${(east * cacheScale).roundToInt()}"
         synchronized(poiCacheLock) {
-            poiCache[cacheKey]?.let { return@withContext it }
+            poiCache[cacheKey]?.let { (cachedAt, places) ->
+                if (System.currentTimeMillis() - cachedAt < 300_000L) return@withContext places
+            }
         }
 
         val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
@@ -238,7 +242,7 @@ object PlaceSearchManager {
                 "nwr($bbox)[name][healthcare];" +
                 "nwr($bbox)[name][railway~\"station|halt|subway_entrance\"];" +
                 "nwr($bbox)[name][place~\"suburb|neighbourhood|quarter|village|town\"];" +
-                ");out center 85;"
+                ");out center 120;"
         } else {
             "[out:json][timeout:7];(" +
                 "nwr($bbox)[name][place~\"city|town|suburb|village\"];" +
@@ -253,7 +257,7 @@ object PlaceSearchManager {
             val parsed = queryOverpass(endpoint, query)
             if (parsed != null) {
                 synchronized(poiCacheLock) {
-                    poiCache[cacheKey] = parsed
+                    poiCache[cacheKey] = System.currentTimeMillis() to parsed
                 }
                 return@withContext parsed
             }
@@ -325,6 +329,7 @@ object PlaceSearchManager {
                         cuisine = tags.optString("cuisine").ifBlank { null }?.replace(';', ',')?.let(::formatTagLabel),
                         operatorName = tags.optString("brand").ifBlank { tags.optString("operator") }.ifBlank { null },
                         wheelchair = tags.optString("wheelchair").ifBlank { null },
+                        details = detailLines(tags),
                     )
                 )
             }
@@ -391,10 +396,24 @@ object PlaceSearchManager {
                 cuisine = extra?.optString("cuisine")?.ifBlank { null }?.let(::formatTagLabel),
                 operatorName = extra?.optString("brand")?.ifBlank { null } ?: extra?.optString("operator")?.ifBlank { null },
                 wheelchair = extra?.optString("wheelchair")?.ifBlank { null },
+                details = extra?.let(::detailLines),
             )
         } catch (_: Exception) {
             fallback
         }
+    }
+
+    private fun detailLines(tags: JSONObject): String? {
+        val fields = listOf(
+            "description" to "About", "access" to "Access", "fee" to "Entry fee",
+            "internet_access" to "Internet", "outdoor_seating" to "Outdoor seating",
+            "takeaway" to "Takeaway", "delivery" to "Delivery", "toilets" to "Toilets",
+            "drinking_water" to "Drinking water", "capacity" to "Capacity",
+            "parking" to "Parking", "payment:cash" to "Cash", "payment:credit_cards" to "Cards",
+        )
+        return fields.mapNotNull { (key, label) ->
+            tags.optString(key).takeIf { it.isNotBlank() }?.let { "$label: ${it.replace('_', ' ')}" }
+        }.joinToString("\n").ifBlank { null }
     }
 
     private fun classifyOsmTags(tags: JSONObject): Triple<String, PoiCategoryGroup, PlaceCategory> {

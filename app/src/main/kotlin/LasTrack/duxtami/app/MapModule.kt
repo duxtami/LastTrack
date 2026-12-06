@@ -4,6 +4,7 @@ import LasTrack.duxtami.app.core.map.MapProviderRegistry
 import LasTrack.duxtami.app.map.arcgis.ArcGisProvider
 import LasTrack.duxtami.app.map.google.GoogleMapProvider
 import LasTrack.duxtami.app.map.osm.OpenStreetMapProvider
+import LasTrack.duxtami.app.ui.maps.MapboxProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -20,6 +21,7 @@ object MapModule {
                 GoogleMapProvider(),
                 OpenStreetMapProvider(),
                 ArcGisProvider(),
+                MapboxProvider(),
             )
         )
 }

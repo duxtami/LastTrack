@@ -32,6 +32,7 @@ data class SavedPlace(
     val createdAt: Long = System.currentTimeMillis(),
     val iconKey: String? = null,
     val showOnMap: Boolean = true,
+    val iconColor: Int? = null,
 ) {
     val displayCategory: String
         get() = if (!customLabel.isNullOrBlank()) customLabel else category.displayName

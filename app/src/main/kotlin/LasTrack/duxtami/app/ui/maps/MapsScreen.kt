@@ -119,6 +119,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -173,6 +174,7 @@ fun providerName(id: MapProviderId): String = stringResource(
         MapProviderId.GOOGLE_MAPS -> R.string.provider_google
         MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm
         MapProviderId.ARCGIS -> R.string.provider_arcgis
+        MapProviderId.MAPBOX -> R.string.provider_mapbox
     },
 )
 
@@ -182,6 +184,7 @@ fun providerRequirement(id: MapProviderId): String = stringResource(
         MapProviderId.GOOGLE_MAPS -> R.string.provider_google_requirement
         MapProviderId.OPEN_STREET_MAP -> R.string.provider_osm_requirement
         MapProviderId.ARCGIS -> R.string.provider_arcgis_requirement
+        MapProviderId.MAPBOX -> R.string.provider_mapbox_requirement
     },
 )
 
@@ -208,6 +211,7 @@ data class SelectedMapPlace(
     val operatorName: String? = null,
     val wheelchair: String? = null,
     val isLoading: Boolean = false,
+    val details: String? = null,
 )
 
 @Composable
@@ -222,6 +226,8 @@ fun MapsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showProviders by remember { mutableStateOf(false) }
     var activeMapView by remember { mutableStateOf<MapView?>(null) }
+    var activeMapbox by remember { mutableStateOf<MapboxController?>(null) }
+    var showMapboxSetup by remember { mutableStateOf(false) }
     var locationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
 
     var showSaveSheet by remember { mutableStateOf(false) }
@@ -236,7 +242,7 @@ fun MapsScreen(
     var showSearchDialog by remember { mutableStateOf(false) }
     var selectedPlace by remember { mutableStateOf<SelectedMapPlace?>(null) }
 
-    LaunchedEffect(targetLat, targetLon, activeMapView) {
+    LaunchedEffect(targetLat, targetLon, activeMapView, activeMapbox) {
         if (targetLat != null && targetLon != null) {
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
@@ -249,6 +255,7 @@ fun MapsScreen(
                 ctrl.animateTo(OsmGeoPoint(targetLat, targetLon))
                 ctrl.setZoom(17.5)
             }
+            activeMapbox?.move(targetLat, targetLon, 17.5)
             val details = PlaceSearchManager.reverseGeocode(targetLat, targetLon)
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
@@ -263,6 +270,7 @@ fun MapsScreen(
                 cuisine = details.cuisine,
                 operatorName = details.operatorName,
                 wheelchair = details.wheelchair,
+                details = details.details,
             )
         }
     }
@@ -301,16 +309,19 @@ fun MapsScreen(
     fun checkAndStartRecording() {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (fine || coarse) {
+        if (fine) {
             if (viewModel.startRecording()) {
                 val loc = viewModel.recordingManager.getCurrentLocationDirectly() ?: state.currentLocation
                 if (loc != null) {
+                    activeMapbox?.move(loc.latitude, loc.longitude)
                     activeMapView?.controller?.animateTo(OsmGeoPoint(loc.latitude, loc.longitude))
                     if ((activeMapView?.zoomLevelDouble ?: 5.0) < 16.0) {
                         activeMapView?.controller?.setZoom(17.0)
                     }
                 }
                 Toast.makeText(context, "GPS track recording started", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Enable GPS / precise location to start recording", Toast.LENGTH_LONG).show()
             }
         } else {
             permissionLauncher.launch(
@@ -332,6 +343,7 @@ fun MapsScreen(
         viewModel.recordingManager.startLocationUpdates()
         val loc = viewModel.recordingManager.getCurrentLocationDirectly() ?: state.currentLocation
         if (loc != null) {
+            activeMapbox?.move(loc.latitude, loc.longitude)
             activeMapView?.controller?.animateTo(OsmGeoPoint(loc.latitude, loc.longitude))
             activeMapView?.controller?.setZoom(17.0)
         } else {
@@ -345,6 +357,18 @@ fun MapsScreen(
     }
 
     fun handlePlacesPillClick() {
+        activeMapbox?.let { map ->
+            if (!state.preferences.showMapPlaces) viewModel.setShowMapPlaces(true)
+            if (map.zoom < 12.0) {
+                map.move(map.center.latitude(), map.center.longitude(), 15.2)
+            } else if (state.preferences.showMapPlaces && state.nearbyPois.isNotEmpty()) {
+                viewModel.setShowMapPlaces(false)
+            } else {
+                val (box, zoom) = map.viewport()
+                viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, true, immediate = true)
+            }
+            return
+        }
         val map = activeMapView
         val currentZoom = map?.zoomLevelDouble ?: 5.0
         val wasEnabled = state.preferences.showMapPlaces
@@ -371,8 +395,69 @@ fun MapsScreen(
         }
     }
 
+    fun inspectCoordinate(latitude: Double, longitude: Double) {
+        selectedPlace = SelectedMapPlace(latitude, longitude, "Selected location", "Loading place details…", isLoading = true)
+        scope.launch {
+            val details = PlaceSearchManager.reverseGeocode(latitude, longitude)
+            if (selectedPlace?.latitude == latitude && selectedPlace?.longitude == longitude) {
+                selectedPlace = SelectedMapPlace(latitude, longitude, details.name, details.address,
+                    details.categoryLabel, details.suggestedCategory, details.phone, details.website,
+                    details.openingHours, details.cuisine, details.operatorName, details.wheelchair)
+                    .copy(details = details.details)
+            }
+        }
+    }
+
+    if (showMapboxSetup) {
+        MapboxSetupDialog(state.preferences, viewModel::configureMapbox) { showMapboxSetup = false }
+    }
+    LaunchedEffect(state.selected) {
+        if (state.selected == MapProviderId.MAPBOX) {
+            activeMapView = null
+            locationOverlayRef = null
+        } else activeMapbox = null
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (state.selectedAvailability is MapAvailability.Ready) {
+            if (state.selected == MapProviderId.MAPBOX) {
+                val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }
+                if (token.isBlank()) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(48.dp))
+                        Text("Mapbox · maps with depth", style = MaterialTheme.typography.headlineSmall)
+                        Text("Connect a public Mapbox token for native vector maps, real 3D buildings, terrain and your Studio styles.", textAlign = TextAlign.Center)
+                        Button(onClick = { showMapboxSetup = true }) { Text("Connect Mapbox") }
+                        TextButton(onClick = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) }) { Text("OpenStreetMap") }
+                    }
+                } else {
+                    MapboxLiveMap(
+                        modifier = Modifier.fillMaxSize(), basemapId = state.basemap?.id,
+                        geometry = state.routeGeometry, recordedPoints = state.recordedPoints,
+                        currentLocation = state.currentLocation, parkedBike = state.parkedBike,
+                        nearbyPois = state.nearbyPois, savedPlaces = state.savedPlaces,
+                        selectedPlace = selectedPlace, preferences = state.preferences,
+                        onCreated = { activeMapbox = it },
+                        onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
+                        onPoiClicked = { poi ->
+                            selectedPlace = SelectedMapPlace(poi.latitude, poi.longitude, poi.name,
+                                poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
+                                poi.categoryLabel, poi.suggestedCategory, poi.phone, poi.website,
+                                poi.openingHours, poi.cuisine, poi.operatorName, poi.wheelchair)
+                                .copy(details = poi.details)
+                        },
+                        onSavedPlaceClicked = { place ->
+                            selectedPlace = SelectedMapPlace(place.latitude, place.longitude, place.name,
+                                place.description.orEmpty(), place.displayCategory, place.category)
+                        },
+                        onMapClicked = ::inspectCoordinate,
+                    )
+                }
+            } else {
             LiveMapView(
                 modifier = Modifier.fillMaxSize(),
                 provider = state.selected,
@@ -410,6 +495,7 @@ fun MapsScreen(
                         cuisine = poi.cuisine,
                         operatorName = poi.operatorName,
                         wheelchair = poi.wheelchair,
+                        details = poi.details,
                     )
                     if (poi.address == null) {
                         scope.launch {
@@ -455,11 +541,13 @@ fun MapsScreen(
                             cuisine = details.cuisine,
                             operatorName = details.operatorName,
                             wheelchair = details.wheelchair,
+                            details = details.details,
                             isLoading = false,
                         )
                     }
                 },
             )
+            }
 
             // --- Top Expressive Map Controls Bar ---
             Column(
@@ -703,6 +791,18 @@ fun MapsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        if (state.selected == MapProviderId.MAPBOX) viewModel.toggle3d()
+                        else if (state.preferences.mapboxAccessToken.isNotBlank() || context.getString(R.string.mapbox_access_token).isNotBlank()) {
+                            viewModel.selectProvider(MapProviderId.MAPBOX)
+                            if (!state.preferences.map3d) viewModel.toggle3d()
+                        } else showMapboxSetup = true
+                    },
+                    containerColor = if (state.preferences.map3d && state.selected == MapProviderId.MAPBOX) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(if (state.preferences.map3d && state.selected == MapProviderId.MAPBOX) "2D" else "3D", fontWeight = FontWeight.Bold)
+                }
                 if (activeMapView != null && activeMapView!!.mapOrientation != 0.0f) {
                     SmallFloatingActionButton(
                         onClick = { activeMapView?.setMapOrientation(0.0f, true) },
@@ -733,7 +833,7 @@ fun MapsScreen(
 
                 if (state.routeGeometry != null) {
                     FloatingActionButton(
-                        onClick = { activeMapView?.let { map -> fitRoute(map, state.routeGeometry) } },
+                        onClick = { activeMapView?.let { map -> fitRoute(map, state.routeGeometry) }; activeMapbox?.fit(state.routeGeometry) },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         elevation = FloatingActionButtonDefaults.elevation(4.dp),
                         modifier = Modifier.size(44.dp),
@@ -743,7 +843,7 @@ fun MapsScreen(
                 }
 
                 SmallFloatingActionButton(
-                    onClick = { activeMapView?.controller?.zoomIn() },
+                    onClick = { activeMapView?.controller?.zoomIn(); activeMapbox?.zoomBy(1.0) },
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     elevation = FloatingActionButtonDefaults.elevation(2.dp),
                 ) {
@@ -751,7 +851,7 @@ fun MapsScreen(
                 }
 
                 SmallFloatingActionButton(
-                    onClick = { activeMapView?.controller?.zoomOut() },
+                    onClick = { activeMapView?.controller?.zoomOut(); activeMapbox?.zoomBy(-1.0) },
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     elevation = FloatingActionButtonDefaults.elevation(2.dp),
                 ) {
@@ -834,6 +934,11 @@ fun MapsScreen(
                             }
                         }
 
+                        place.details?.let { details ->
+                            Text(details, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()))
+                        }
                         val hasExtras = place.openingHours != null || place.cuisine != null || place.operatorName != null ||
                             place.phone != null || place.website != null || place.wheelchair != null
                         if (hasExtras) {
@@ -1309,6 +1414,7 @@ fun MapsScreen(
                                     )
                                     activeMapView?.controller?.animateTo(OsmGeoPoint(result.latitude, result.longitude))
                                     activeMapView?.controller?.setZoom(17.2)
+                                    activeMapbox?.move(result.latitude, result.longitude, 17.2)
                                     scope.launch {
                                         val details = PlaceSearchManager.reverseGeocode(result.latitude, result.longitude)
                                         selectedPlace = SelectedMapPlace(
@@ -1698,12 +1804,14 @@ fun LiveMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentMapClick by rememberUpdatedState(onMapClicked)
+    val currentViewportChanged by rememberUpdatedState(onViewportChanged)
 
     LaunchedEffect(Unit) {
         org.osmdroid.config.Configuration.getInstance().apply {
-            tileDownloadThreads = 8
-            tileDownloadMaxQueueSize = 80
-            cacheMapTileCount = 48
+            tileDownloadThreads = 4
+            tileDownloadMaxQueueSize = 48
+            cacheMapTileCount = 64
         }
     }
 
@@ -1711,6 +1819,7 @@ fun LiveMapView(
     val dotBitmap = remember(context) { createPersonDotBitmap(context) }
 
     val dynamicOverlayFolder = remember { FolderOverlay() }
+    val routeOverlayFolder = remember { FolderOverlay() }
     val poiOverlayFolder = remember { FolderOverlay() }
     val labelTilesOverlays = remember { mutableListOf<TilesOverlay>() }
     var locOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
@@ -1731,11 +1840,11 @@ fun LiveMapView(
 
             val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: OsmGeoPoint): Boolean {
-                    onMapClicked(p.latitude, p.longitude)
+                    currentMapClick(p.latitude, p.longitude)
                     return true
                 }
                 override fun longPressHelper(p: OsmGeoPoint): Boolean {
-                    onMapClicked(p.latitude, p.longitude)
+                    currentMapClick(p.latitude, p.longitude)
                     return true
                 }
             })
@@ -1753,17 +1862,18 @@ fun LiveMapView(
             onLocationOverlayCreated(locOverlay)
 
             overlays.add(poiOverlayFolder)
+            overlays.add(routeOverlayFolder)
             overlays.add(dynamicOverlayFolder)
 
             addMapListener(
                 DelayedMapListener(
                     object : MapListener {
                         override fun onScroll(event: ScrollEvent?): Boolean {
-                            onViewportChanged(boundingBox, zoomLevelDouble)
+                            currentViewportChanged(boundingBox, zoomLevelDouble)
                             return false
                         }
                         override fun onZoom(event: ZoomEvent?): Boolean {
-                            onViewportChanged(boundingBox, zoomLevelDouble)
+                            currentViewportChanged(boundingBox, zoomLevelDouble)
                             return false
                         }
                     },
@@ -1815,6 +1925,7 @@ fun LiveMapView(
             labelTilesOverlays.clear()
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
+            mapView.onDetach()
         }
     }
 
@@ -1824,7 +1935,9 @@ fun LiveMapView(
         mapView.setTileSource(tileSource)
         mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
 
-        val darkFilter = if (MapTileSources.isDarkFilterRequired(provider, basemapId)) {
+        val darkFilter = if (provider == MapProviderId.OPEN_STREET_MAP) {
+            MapTileSources.createOsmBlackColorFilter()
+        } else if (MapTileSources.isDarkFilterRequired(provider, basemapId)) {
             MapTileSources.createGoogleDarkColorFilter()
         } else {
             null
@@ -1832,7 +1945,7 @@ fun LiveMapView(
         mapView.overlayManager.tilesOverlay.setColorFilter(darkFilter)
         mapView.overlayManager.tilesOverlay.loadingBackgroundColor =
             if (provider == MapProviderId.OPEN_STREET_MAP || basemapId == "google_dark" || basemapId == "arcgis_dark") {
-                android.graphics.Color.parseColor("#181A1F")
+                android.graphics.Color.BLACK
             } else {
                 android.graphics.Color.parseColor("#E8ECEA")
             }
@@ -1932,8 +2045,8 @@ fun LiveMapView(
     }
 
     // Routes, Recorded Track, Parked Bike & Selected Place Pin
-    LaunchedEffect(geometry, recordedPoints, parkedBike, selectedPlace, preferences) {
-        dynamicOverlayFolder.items.clear()
+    LaunchedEffect(geometry, preferences.routeLineWidth, preferences.routeLineStyle, preferences.showStartEndMarkers, preferences.showWaypoints) {
+        routeOverlayFolder.items.clear()
         val allSegments = geometry?.segments.orEmpty()
         val allPoints = allSegments.flatMap { it.points() }
 
@@ -1953,20 +2066,20 @@ fun LiveMapView(
                     }
                     setPoints(segment.points().map { OsmGeoPoint(it.latitude, it.longitude) }.toList())
                 }
-                dynamicOverlayFolder.add(polyline)
+                routeOverlayFolder.add(polyline)
             }
 
             if (preferences.showStartEndMarkers) {
                 val startPt = allPoints.first()
                 val endPt = allPoints.last()
-                dynamicOverlayFolder.add(
+                routeOverlayFolder.add(
                     Marker(mapView).apply {
                         position = OsmGeoPoint(startPt.latitude, startPt.longitude)
                         title = "Start"
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     }
                 )
-                dynamicOverlayFolder.add(
+                routeOverlayFolder.add(
                     Marker(mapView).apply {
                         position = OsmGeoPoint(endPt.latitude, endPt.longitude)
                         title = "Finish"
@@ -1977,7 +2090,7 @@ fun LiveMapView(
 
             if (preferences.showWaypoints && geometry?.waypoints?.isNotEmpty() == true) {
                 geometry.waypoints.forEach { wp ->
-                    dynamicOverlayFolder.add(
+                    routeOverlayFolder.add(
                         Marker(mapView).apply {
                             position = OsmGeoPoint(wp.latitude, wp.longitude)
                             title = wp.name
@@ -1988,10 +2101,21 @@ fun LiveMapView(
                 }
             }
 
-            if (preferences.autoFitRoute) {
-                fitRoute(mapView, geometry)
-            }
         }
+        mapView.invalidate()
+    }
+
+    LaunchedEffect(geometry, preferences.autoFitRoute) {
+        if (preferences.autoFitRoute) fitRoute(mapView, geometry)
+    }
+
+    LaunchedEffect(preferences.showMapPlaces) {
+        currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
+    }
+
+    LaunchedEffect(recordedPoints, parkedBike, selectedPlace) {
+        dynamicOverlayFolder.items.clear()
+        val density = context.resources.displayMetrics.density
 
         if (recordedPoints.size >= 2) {
             val recPolyline = Polyline(mapView).apply {
@@ -2064,7 +2188,7 @@ private fun fitRoute(mapView: MapView, geometry: RouteGeometry?) {
     }
 }
 
-private fun createPoiBadgeBitmap(
+internal fun createPoiBadgeBitmap(
     context: Context,
     rawName: String,
     group: PoiCategoryGroup,
@@ -2134,7 +2258,7 @@ private fun createPoiBadgeBitmap(
  * Draws the Saved Place marker on the map using the exact Material icon chosen by the user
  * in the Places tab, inside a crisp colored pin badge + name pill.
  */
-private fun createSavedPlaceBadgeBitmap(
+internal fun createSavedPlaceBadgeBitmap(
     context: Context,
     place: SavedPlace,
     iconVector: ImageVector,
@@ -2143,7 +2267,7 @@ private fun createSavedPlaceBadgeBitmap(
     val d = context.resources.displayMetrics.density
     val label = if (place.name.length > 20) place.name.take(19) + "…" else place.name
 
-    val pinBgColor = when (place.category) {
+    val pinBgColor = place.iconColor ?: when (place.category) {
         PlaceCategory.PARKING -> android.graphics.Color.parseColor("#1565C0")
         PlaceCategory.FAVORITE -> android.graphics.Color.parseColor("#D81B60")
         PlaceCategory.WORK -> android.graphics.Color.parseColor("#5E35B1")

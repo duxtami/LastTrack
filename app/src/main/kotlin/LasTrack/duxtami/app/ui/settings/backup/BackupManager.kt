@@ -63,6 +63,7 @@ class BackupManager @Inject constructor(
             obj.put("description", p.description ?: "")
             obj.put("createdAt", p.createdAt)
             obj.put("iconKey", p.iconKey ?: "")
+            p.iconColor?.let { obj.put("iconColor", it) }
             obj.put("showOnMap", p.showOnMap)
             placesArray.put(obj)
         }
@@ -128,6 +129,7 @@ class BackupManager @Inject constructor(
                     description = description,
                     createdAt = createdAt,
                     iconKey = iconKey,
+                    iconColor = if (obj.has("iconColor")) obj.optInt("iconColor") else null,
                     showOnMap = showOnMap,
                 )
                 savedPlacesRepository.savePlace(place)

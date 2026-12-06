@@ -87,6 +87,7 @@ class SavedPlacesRepositoryImpl @Inject constructor(
             createdAt = createdAt,
             iconKey = iconKey,
             showOnMap = showOnMap,
+            iconColor = iconColor,
         )
     }
 
@@ -109,6 +110,7 @@ class SavedPlacesRepositoryImpl @Inject constructor(
             createdAt = createdAt,
             iconKey = iconKey,
             showOnMap = showOnMap,
+            iconColor = iconColor,
         )
     }
 }

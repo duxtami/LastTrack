@@ -39,6 +39,9 @@ class DataStorePreferencesRepository @Inject constructor(
         val lineWidth = stringPreferencesKey("route_line_width")
         val lineStyle = stringPreferencesKey("route_line_style")
         val autoOpen = booleanPreferencesKey("auto_open_imported")
+        val mapboxToken = stringPreferencesKey("mapbox_access_token")
+        val mapboxStyle = stringPreferencesKey("mapbox_style_uri")
+        val map3d = booleanPreferencesKey("map_3d")
     }
 
     override val preferences: Flow<AppPreferences> = context.dataStore.data
@@ -62,6 +65,9 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.lineWidth] = next.routeLineWidth.name
             prefs[Keys.lineStyle] = next.routeLineStyle.name
             prefs[Keys.autoOpen] = next.autoOpenImported
+            prefs[Keys.mapboxToken] = next.mapboxAccessToken
+            prefs[Keys.mapboxStyle] = next.mapboxStyleUri
+            prefs[Keys.map3d] = next.map3d
         }
     }
 
@@ -82,6 +88,9 @@ class DataStorePreferencesRepository @Inject constructor(
             routeLineWidth = enumOrDefault(this[Keys.lineWidth], d.routeLineWidth),
             routeLineStyle = enumOrDefault(this[Keys.lineStyle], d.routeLineStyle),
             autoOpenImported = this[Keys.autoOpen] ?: d.autoOpenImported,
+            mapboxAccessToken = this[Keys.mapboxToken].orEmpty(),
+            mapboxStyleUri = this[Keys.mapboxStyle].orEmpty(),
+            map3d = this[Keys.map3d] ?: false,
         )
     }
 

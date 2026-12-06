@@ -34,6 +34,12 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE saved_places ADD COLUMN iconColor INTEGER")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class DataBindingsModule {
@@ -48,7 +54,7 @@ object DataProvidersModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): LastTrackDatabase =
         Room.databaseBuilder(context, LastTrackDatabase::class.java, "lasttrack.db")
-            .addMigrations(MIGRATION_3_4)
+            .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
             .fallbackToDestructiveMigration()
             .build()
 

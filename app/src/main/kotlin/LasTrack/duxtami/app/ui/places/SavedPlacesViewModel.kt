@@ -100,6 +100,7 @@ class SavedPlacesViewModel @Inject constructor(
         description: String?,
         imageUri: String?,
         iconKey: String? = null,
+        iconColor: Int? = null,
     ): Boolean {
         val parsed = CoordinateParser.resolveAndParse(rawCoordinates) ?: return false
         val savedImagePath = if (imageUri != null) repository.saveImage(imageUri) else null
@@ -116,6 +117,7 @@ class SavedPlacesViewModel @Inject constructor(
             reminderNote = null,
             createdAt = System.currentTimeMillis(),
             iconKey = iconKey,
+            iconColor = iconColor,
         )
         repository.savePlace(place)
         return true
@@ -131,6 +133,7 @@ class SavedPlacesViewModel @Inject constructor(
         imageUri: String?,
         removeImage: Boolean = false,
         iconKey: String? = null,
+        iconColor: Int? = null,
     ): Boolean {
         val existing = repository.get(id) ?: return false
         val parsed = CoordinateParser.resolveAndParse(rawCoordinates)
@@ -161,7 +164,8 @@ class SavedPlacesViewModel @Inject constructor(
             customLabel = if (category == PlaceCategory.CUSTOM) customLabel?.trim()?.ifEmpty { null } else null,
             description = description?.trim()?.ifEmpty { null },
             imagePath = finalImagePath,
-            iconKey = iconKey ?: existing.iconKey,
+            iconKey = iconKey,
+            iconColor = iconColor,
         )
         repository.savePlace(updated)
         return true
