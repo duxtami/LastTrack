@@ -62,21 +62,21 @@ class ImportViewModel @Inject constructor(
 
     private suspend fun performImport(uri: String) {
         _state.value = ImportUiState.InProgress(ImportStage.READING)
-            repository.importRoute(uri).collect { progress ->
-                when (progress) {
-                    ImportProgress.Reading -> _state.value = ImportUiState.InProgress(ImportStage.READING)
-                    is ImportProgress.Parsing -> _state.value = ImportUiState.InProgress(ImportStage.PARSING, progress.pointsParsed)
-                    ImportProgress.Processing -> _state.value = ImportUiState.InProgress(ImportStage.PROCESSING)
-                    ImportProgress.CalculatingStatistics -> _state.value = ImportUiState.InProgress(ImportStage.STATISTICS)
-                    ImportProgress.Preparing -> _state.value = ImportUiState.InProgress(ImportStage.PREPARING)
-                    is ImportProgress.Completed -> {
-                        _state.value = ImportUiState.Idle
-                        val auto = preferences.preferences.first().autoOpenImported
-                        _events.send(if (auto) ImportEvent.OpenRoute(progress.routeId) else ImportEvent.Imported(progress.routeId))
-                    }
-                    is ImportProgress.Failed -> _state.value = ImportUiState.Failed(progress.error)
+        repository.importRoute(uri).collect { progress ->
+            when (progress) {
+                ImportProgress.Reading -> _state.value = ImportUiState.InProgress(ImportStage.READING)
+                is ImportProgress.Parsing -> _state.value = ImportUiState.InProgress(ImportStage.PARSING, progress.pointsParsed)
+                ImportProgress.Processing -> _state.value = ImportUiState.InProgress(ImportStage.PROCESSING)
+                ImportProgress.CalculatingStatistics -> _state.value = ImportUiState.InProgress(ImportStage.STATISTICS)
+                ImportProgress.Preparing -> _state.value = ImportUiState.InProgress(ImportStage.PREPARING)
+                is ImportProgress.Completed -> {
+                    _state.value = ImportUiState.Idle
+                    val auto = preferences.preferences.first().autoOpenImported
+                    _events.send(if (auto) ImportEvent.OpenRoute(progress.routeId) else ImportEvent.Imported(progress.routeId))
                 }
+                is ImportProgress.Failed -> _state.value = ImportUiState.Failed(progress.error)
             }
+        }
     }
 
     /** Cancels a running import (its partial files are removed by the repository) or clears an error. */

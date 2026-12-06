@@ -240,6 +240,7 @@ fun MapsScreen(
     var waypointDescInput by remember { mutableStateOf("") }
 
     var showSearchDialog by remember { mutableStateOf(false) }
+    var placeSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectedPlace by remember { mutableStateOf<SelectedMapPlace?>(null) }
 
     LaunchedEffect(targetLat, targetLon, activeMapView, activeMapbox) {
@@ -654,8 +655,8 @@ fun MapsScreen(
                                         GoogleMapsLauncher.openRoute(context, state.route!!.name, state.routeGeometry)
                                     } else {
                                         val center = activeMapView?.mapCenter
-                                        val lat = center?.latitude ?: 20.5937
-                                        val lon = center?.longitude ?: 78.9629
+                                        val lat = activeMapbox?.center?.latitude() ?: center?.latitude ?: 20.5937
+                                        val lon = activeMapbox?.center?.longitude() ?: center?.longitude ?: 78.9629
                                         GoogleMapsLauncher.openCoordinates(context, lat, lon, "Location")
                                     }
                                 },
@@ -1367,12 +1368,20 @@ fun MapsScreen(
                         value = queryInput,
                         onValueChange = {
                             queryInput = it
+                            placeSearchJob?.cancel()
                             if (it.length >= 2) {
                                 isSearching = true
                                 val center = activeMapView?.mapCenter
-                                scope.launch {
-                                    searchResults = PlaceSearchManager.search(it, center?.latitude, center?.longitude)
-                                    isSearching = false
+                                val latitude = activeMapbox?.center?.latitude() ?: center?.latitude
+                                val longitude = activeMapbox?.center?.longitude() ?: center?.longitude
+                                val query = it
+                                placeSearchJob = scope.launch {
+                                    kotlinx.coroutines.delay(300)
+                                    val results = PlaceSearchManager.search(query, latitude, longitude)
+                                    if (queryInput == query) {
+                                        searchResults = results
+                                        isSearching = false
+                                    }
                                 }
                             } else {
                                 searchResults = emptyList()
@@ -1385,7 +1394,7 @@ fun MapsScreen(
                             if (isSearching) {
                                 LoadingIndicator(modifier = Modifier.size(22.dp))
                             } else if (queryInput.isNotEmpty()) {
-                                IconButton(onClick = { queryInput = ""; searchResults = emptyList() }) {
+                                IconButton(onClick = { placeSearchJob?.cancel(); queryInput = ""; searchResults = emptyList(); isSearching = false }) {
                                     Icon(Icons.Filled.Clear, contentDescription = "Clear")
                                 }
                             }
