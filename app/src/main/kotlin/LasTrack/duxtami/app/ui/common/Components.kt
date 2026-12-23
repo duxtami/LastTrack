@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package LasTrack.duxtami.app.ui.common
 
@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,17 +124,42 @@ fun RouteListItem(
     route: RouteSummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isShownOnMap: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val points = stringResource(R.string.points_count, Formatters.count(route.stats.pointCount))
     val isRecorded = isRecordedTrack(route)
+    val clickModifier = if (onLongClick != null) {
+        modifier.combinedClickable(
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        modifier.selectable(selected = false, role = Role.Button, onClick = onClick)
+    }
     ListItem(
-        modifier = modifier.selectable(selected = false, role = Role.Button, onClick = onClick),
+        modifier = clickModifier,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { FormatBadge(route.format, isRecorded = isRecorded) },
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(route.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (isShownOnMap) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    ) {
+                        Text(
+                            "On map",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 if (isRecorded) {
                     Surface(
                         shape = RoundedCornerShape(4.dp),

@@ -1,5 +1,6 @@
 package LasTrack.duxtami.app.ui.details
 
+import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.RouteSummary
@@ -30,6 +31,7 @@ class RouteDetailsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: RouteRepository,
     private val actions: RouteActions,
+    private val preferences: PreferencesRepository,
 ) : ViewModel() {
     val routeId: String = checkNotNull(savedStateHandle["routeId"])
 
@@ -37,14 +39,30 @@ class RouteDetailsViewModel @Inject constructor(
         .map { if (it == null) DetailsUiState.NotFound else DetailsUiState.Loaded(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsUiState.Loading)
 
+    val isShownOnMap: StateFlow<Boolean> = preferences.preferences
+        .map { routeId in it.visibleRouteIds }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    fun toggleShowOnMap() = viewModelScope.launch {
+        preferences.update { prefs ->
+            val next = if (routeId in prefs.visibleRouteIds) {
+                prefs.visibleRouteIds - routeId
+            } else {
+                prefs.visibleRouteIds + routeId
+            }
+            prefs.copy(visibleRouteIds = next)
+        }
+    }
 
     fun rename(name: String) = viewModelScope.launch { _messages.send(actions.rename(routeId, name)) }
     fun export(uri: String) = viewModelScope.launch { _messages.send(actions.export(routeId, uri)) }
 
     /** Deletes the route; [onDone] runs afterwards so the screen can navigate back. */
     fun delete(onDone: () -> Unit) = viewModelScope.launch {
+        preferences.update { it.copy(visibleRouteIds = it.visibleRouteIds - routeId) }
         val result = actions.delete(routeId)
         if (result == UiMessage.DELETED) onDone() else _messages.send(result)
     }

@@ -77,7 +77,54 @@ object MapTileSources {
     )
 
     val OsmStandard = object : OnlineTileSourceBase(
-        "OsmStandardDark", 0, 19, 256, ".png", OsmStandardServers,
+        "OsmStandard", 0, 19, 256, ".png", OsmStandardServers,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + z + "/" + x + "/" + y + ".png"
+        }
+    }
+
+    val OsmTopo = object : OnlineTileSourceBase(
+        "OpenTopoMap", 0, 17, 256, ".png",
+        arrayOf(
+            "https://a.tile.opentopomap.org/",
+            "https://b.tile.opentopomap.org/",
+            "https://c.tile.opentopomap.org/",
+        ),
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + z + "/" + x + "/" + y + ".png"
+        }
+    }
+
+    val OsmCyclo = object : OnlineTileSourceBase(
+        "CyclOSM", 0, 20, 256, ".png",
+        arrayOf(
+            "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
+            "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/",
+            "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/",
+        ),
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return baseUrl + z + "/" + x + "/" + y + ".png"
+        }
+    }
+
+    val OsmHot = object : OnlineTileSourceBase(
+        "OsmHumanitarian", 0, 19, 256, ".png",
+        arrayOf(
+            "https://a.tile.openstreetmap.fr/hot/",
+            "https://b.tile.openstreetmap.fr/hot/",
+        ),
     ) {
         override fun getTileURLString(pMapTileIndex: Long): String {
             val z = MapTileIndex.getZoom(pMapTileIndex)
@@ -185,7 +232,12 @@ object MapTileSources {
                 else -> GoogleRoadHD
             }
 
-            MapProviderId.OPEN_STREET_MAP -> OsmStandard
+            MapProviderId.OPEN_STREET_MAP -> when (basemapId) {
+                "osm_topo" -> OsmTopo
+                "osm_cyclosm" -> OsmCyclo
+                "osm_hot" -> OsmHot
+                else -> OsmStandard
+            }
             MapProviderId.MAPBOX -> OsmStandard
 
             MapProviderId.ARCGIS -> when (basemapId) {
@@ -210,7 +262,7 @@ object MapTileSources {
 
     fun isDarkFilterRequired(provider: MapProviderId, basemapId: String?): Boolean {
         return (provider == MapProviderId.GOOGLE_MAPS && basemapId == "google_dark") ||
-            provider == MapProviderId.OPEN_STREET_MAP
+            (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark")
     }
 
     /**

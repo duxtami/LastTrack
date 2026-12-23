@@ -101,22 +101,36 @@ class TrackRecordingManager @Inject constructor(
     val recordedSegmentStarts: List<Int> get() = segmentStarts.toList()
     private var pendingSegment = false
     private var lastAcceptedLocation: Location? = null
+    private var lastGpsFixNanos: Long = 0L
+    private var smoothLat: Double? = null
+    private var smoothLon: Double? = null
     private var updatesStarted = false
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
-            if (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos !in 0L..15_000_000_000L) return
+            val nowNanos = SystemClock.elapsedRealtimeNanos()
+            if (nowNanos - loc.elapsedRealtimeNanos !in 0L..15_000_000_000L) return
+            val isGps = loc.provider == LocationManager.GPS_PROVIDER
+            if (isGps) {
+                lastGpsFixNanos = loc.elapsedRealtimeNanos
+            } else if (_status.value == RecordingStatus.RECORDING) {
+                // Prevent network/fused fixes from pulling the recorded route sideways when GPS is active
+                val gpsActive = lastGpsFixNanos > 0L && (nowNanos - lastGpsFixNanos) < 12_000_000_000L
+                if (gpsActive || !loc.hasAccuracy() || loc.accuracy > 18f) return
+            }
             val point = GeoPoint(
                 latitude = loc.latitude,
                 longitude = loc.longitude,
                 elevation = if (loc.hasAltitude()) loc.altitude else null,
                 timestamp = if (loc.time > 0) loc.time else System.currentTimeMillis(),
             )
-            _currentLocation.value = point
+            if (isGps || lastGpsFixNanos == 0L || (nowNanos - lastGpsFixNanos) > 10_000_000_000L) {
+                _currentLocation.value = point
+            }
 
             if (_status.value == RecordingStatus.RECORDING) {
                 appendPoint(loc)
-            } else if (loc.hasAccuracy()) {
+            } else if (loc.hasAccuracy() && (isGps || _stats.value.accuracyMeters == null)) {
                 _stats.value = _stats.value.copy(accuracyMeters = loc.accuracy)
             }
         }
@@ -211,6 +225,8 @@ class TrackRecordingManager @Inject constructor(
         segmentStarts.add(0)
         pendingSegment = false
         lastAcceptedLocation = null
+        smoothLat = null
+        smoothLon = null
         recordedWaypoints.clear()
         totalDistanceMeters = 0.0
         elevationGainMeters = 0.0
@@ -243,6 +259,8 @@ class TrackRecordingManager @Inject constructor(
             fixFilter.reset()
             lastAcceptedLocation = null
             lastRecordedElevation = null
+            smoothLat = null
+            smoothLon = null
             _status.value = RecordingStatus.RECORDING
             lastTimerTickTime = SystemClock.elapsedRealtime()
             startTimer()
@@ -362,13 +380,29 @@ class TrackRecordingManager @Inject constructor(
     }
 
     private fun appendPoint(loc: Location) {
-        _stats.value = _stats.value.copy(accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null)
-        val fix = RecordingFix(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else Float.MAX_VALUE,
+        val accuracy = if (loc.hasAccuracy()) loc.accuracy else Float.MAX_VALUE
+        _stats.value = _stats.value.copy(accuracyMeters = if (loc.hasAccuracy()) accuracy else null)
+        // Reject coarse fixes while recording so route lines don't jump sideways
+        if (accuracy > 25f) return
+        val fix = RecordingFix(loc.latitude, loc.longitude, accuracy,
             loc.elapsedRealtimeNanos, if (loc.hasSpeed()) loc.speed else null)
         if (!fixFilter.accept(fix, SystemClock.elapsedRealtimeNanos())) return
+
+        val prevLat = smoothLat
+        val prevLon = smoothLon
+        val alpha = when {
+            accuracy <= 6f -> 0.85
+            accuracy <= 12f -> 0.70
+            else -> 0.50
+        }
+        val filteredLat = if (prevLat == null || pendingSegment) loc.latitude else prevLat + alpha * (loc.latitude - prevLat)
+        val filteredLon = if (prevLon == null || pendingSegment) loc.longitude else prevLon + alpha * (loc.longitude - prevLon)
+        smoothLat = filteredLat
+        smoothLon = filteredLon
+
         val point = GeoPoint(
-            latitude = loc.latitude,
-            longitude = loc.longitude,
+            latitude = filteredLat,
+            longitude = filteredLon,
             elevation = if (loc.hasAltitude()) loc.altitude else null,
             timestamp = if (loc.time > 0) loc.time else System.currentTimeMillis(),
         )

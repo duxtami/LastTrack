@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.Flow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class NavBarStyle { LIQUID_GLASS, NORMAL }
+
 enum class MapProviderId { GOOGLE_MAPS, OPEN_STREET_MAP, ARCGIS, MAPBOX }
 
 enum class RouteLineStyle { SOLID, DASHED }
@@ -14,6 +16,7 @@ const val DEFAULT_BASEMAP_ID = "default"
 
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val navBarStyle: NavBarStyle = NavBarStyle.LIQUID_GLASS,
     val dynamicColor: Boolean = true,
     val amoled: Boolean = false,
     val mapProvider: MapProviderId = MapProviderId.GOOGLE_MAPS,
@@ -30,6 +33,7 @@ data class AppPreferences(
     val mapboxAccessToken: String = "",
     val mapboxStyleUri: String = "",
     val map3d: Boolean = false,
+    val visibleRouteIds: Set<String> = emptySet(),
 )
 
 interface PreferencesRepository {

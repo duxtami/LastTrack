@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
         }
         LastTrackTheme(p.themeMode, p.dynamicColor, p.amoled) {
             LasTrackApp(
+                navBarStyle = p.navBarStyle,
                 sharedPlaceInput = sharedPlace,
                 onConsumeSharedPlace = { mainViewModel.setSharedPlaceInput(null) },
                 sharedFileUri = sharedFile,

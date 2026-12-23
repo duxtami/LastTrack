@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -84,6 +86,7 @@ fun RouteDetailsScreen(
     viewModel: RouteDetailsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isShownOnMap by viewModel.isShownOnMap.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val messageTexts = UiMessage.entries.associateWith { it.text() }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(messageTexts.getValue(it)) } }
@@ -142,6 +145,8 @@ fun RouteDetailsScreen(
                 )
                 is DetailsUiState.Loaded -> DetailsContent(
                     route = s.route,
+                    isShownOnMap = isShownOnMap,
+                    onToggleShowOnMap = viewModel::toggleShowOnMap,
                     onOpenOnMap = { onOpenOnMap(s.route.id) },
                     onOpenInGoogleMaps = handleOpenInGoogleMaps,
                     onExport = { fileActions.export(s.route) },
@@ -173,6 +178,8 @@ private data class Metric(val icon: ImageVector, val label: Int, val value: Stri
 @Composable
 private fun DetailsContent(
     route: RouteSummary,
+    isShownOnMap: Boolean,
+    onToggleShowOnMap: () -> Unit,
     onOpenOnMap: () -> Unit,
     onOpenInGoogleMaps: () -> Unit,
     onExport: () -> Unit,
@@ -237,6 +244,43 @@ private fun DetailsContent(
                     "${route.format.displayName} · ${Formatter.formatShortFileSize(context, route.fileSizeBytes)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Surface(
+            onClick = onToggleShowOnMap,
+            shape = MaterialTheme.shapes.large,
+            color = if (isShownOnMap) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        if (isShownOnMap) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        contentDescription = null,
+                        tint = if (isShownOnMap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column {
+                        Text("Show route on map", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (isShownOnMap) "Always visible on map, even after restart" else "Keep this route line pinned on the map",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                androidx.compose.material3.Switch(
+                    checked = isShownOnMap,
+                    onCheckedChange = { onToggleShowOnMap() },
                 )
             }
         }

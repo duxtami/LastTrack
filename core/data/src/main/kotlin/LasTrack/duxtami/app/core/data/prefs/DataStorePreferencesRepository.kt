@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ class DataStorePreferencesRepository @Inject constructor(
 
     private object Keys {
         val theme = stringPreferencesKey("theme_mode")
+        val navBarStyle = stringPreferencesKey("nav_bar_style")
         val dynamicColor = booleanPreferencesKey("dynamic_color")
         val amoled = booleanPreferencesKey("amoled")
         val mapProvider = stringPreferencesKey("map_provider")
@@ -42,6 +44,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val mapboxToken = stringPreferencesKey("mapbox_access_token")
         val mapboxStyle = stringPreferencesKey("mapbox_style_uri")
         val map3d = booleanPreferencesKey("map_3d")
+        val visibleRouteIds = stringSetPreferencesKey("visible_route_ids")
     }
 
     override val preferences: Flow<AppPreferences> = context.dataStore.data
@@ -52,6 +55,7 @@ class DataStorePreferencesRepository @Inject constructor(
         context.dataStore.edit { prefs ->
             val next = transform(prefs.toAppPreferences())
             prefs[Keys.theme] = next.themeMode.name
+            prefs[Keys.navBarStyle] = next.navBarStyle.name
             prefs[Keys.dynamicColor] = next.dynamicColor
             prefs[Keys.amoled] = next.amoled
             prefs[Keys.mapProvider] = next.mapProvider.name
@@ -68,6 +72,7 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.mapboxToken] = next.mapboxAccessToken
             prefs[Keys.mapboxStyle] = next.mapboxStyleUri
             prefs[Keys.map3d] = next.map3d
+            prefs[Keys.visibleRouteIds] = next.visibleRouteIds
         }
     }
 
@@ -75,6 +80,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val d = AppPreferences()
         return AppPreferences(
             themeMode = enumOrDefault(this[Keys.theme], d.themeMode),
+            navBarStyle = enumOrDefault(this[Keys.navBarStyle], d.navBarStyle),
             dynamicColor = this[Keys.dynamicColor] ?: d.dynamicColor,
             amoled = this[Keys.amoled] ?: d.amoled,
             mapProvider = enumOrDefault(this[Keys.mapProvider], d.mapProvider),
@@ -91,6 +97,7 @@ class DataStorePreferencesRepository @Inject constructor(
             mapboxAccessToken = this[Keys.mapboxToken].orEmpty(),
             mapboxStyleUri = this[Keys.mapboxStyle].orEmpty(),
             map3d = this[Keys.map3d] ?: false,
+            visibleRouteIds = this[Keys.visibleRouteIds].orEmpty(),
         )
     }
 

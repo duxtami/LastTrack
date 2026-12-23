@@ -5,6 +5,7 @@ package LasTrack.duxtami.app.ui.settings
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.DEFAULT_BASEMAP_ID
 import LasTrack.duxtami.app.core.model.MapProviderId
+import LasTrack.duxtami.app.core.model.NavBarStyle
 import LasTrack.duxtami.app.core.model.RouteLineStyle
 import LasTrack.duxtami.app.core.model.RouteLineWidth
 import LasTrack.duxtami.app.core.model.ThemeMode
@@ -244,6 +245,72 @@ fun SettingsScreen(
                                                 ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
                                                 ThemeMode.LIGHT -> stringResource(R.string.theme_light)
                                                 ThemeMode.DARK -> stringResource(R.string.theme_dark)
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = GroupedItemShapes.Middle,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                IconBadge(Icons.Filled.Layers, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                                Column {
+                                    Text(
+                                        text = "Navigation tabs",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        text = "Switch between floating liquid glass and standard tabs",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                            ) {
+                                val styles = NavBarStyle.entries
+                                styles.forEachIndexed { index, style ->
+                                    val checked = prefs.navBarStyle == style
+                                    val shapes = if (index == 0) {
+                                        ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    } else {
+                                        ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    }
+                                    ToggleButton(
+                                        checked = checked,
+                                        onCheckedChange = { viewModel.update { it.copy(navBarStyle = style) } },
+                                        shapes = shapes,
+                                        colors = ToggleButtonDefaults.toggleButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            text = when (style) {
+                                                NavBarStyle.LIQUID_GLASS -> "Liquid Glass"
+                                                NavBarStyle.NORMAL -> "Normal"
                                             },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

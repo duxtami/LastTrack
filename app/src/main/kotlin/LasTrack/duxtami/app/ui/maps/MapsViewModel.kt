@@ -44,6 +44,7 @@ data class MapsUiState(
     val availableBasemaps: List<BasemapStyle> = emptyList(),
     val route: RouteSummary? = null,
     val routeGeometry: RouteGeometry? = null,
+    val pinnedRoutes: List<RouteGeometry> = emptyList(),
     val preferences: AppPreferences = AppPreferences(),
     val recordingStatus: RecordingStatus = RecordingStatus.IDLE,
     val recordingStats: RecordingStats = RecordingStats(),
@@ -87,6 +88,23 @@ class MapsViewModel @Inject constructor(
         activeRouteDismissed,
     ) { geom: RouteGeometry?, dismissed: Boolean -> if (dismissed) null else geom }
 
+    private val pinnedRoutesFlow: Flow<List<RouteGeometry>> = combine(
+        preferences.preferences,
+        repository.observeRoutes(),
+    ) { prefs, allRoutes ->
+        val validIds = allRoutes.map { it.id }.toSet()
+        prefs.visibleRouteIds.filter { it in validIds && it != routeId }
+    }.let { idsFlow ->
+        flow {
+            idsFlow.collect { ids ->
+                val geometries = ids.mapNotNull { id ->
+                    runCatching { repository.getRoutePoints(id) }.getOrNull()
+                }
+                emit(geometries)
+            }
+        }
+    }
+
     private data class RecordStateBundle(
         val status: RecordingStatus,
         val stats: RecordingStats,
@@ -101,7 +119,12 @@ class MapsViewModel @Inject constructor(
         val loading: Boolean,
     )
 
-    private val baseMapFlow = combine(preferences.preferences, routeFlow, geometryFlow) { prefs, route, geometry ->
+    private val baseMapFlow = combine(
+        preferences.preferences,
+        routeFlow,
+        geometryFlow,
+        pinnedRoutesFlow,
+    ) { prefs, route, geometry, pinned ->
         val provider: MapProvider? = registry.get(prefs.mapProvider)
         MapsUiState(
             providers = registry.all.map { ProviderOption(it.id, it.availability) },
@@ -111,6 +134,7 @@ class MapsViewModel @Inject constructor(
             availableBasemaps = registry.basemapsFor(prefs.mapProvider),
             route = route,
             routeGeometry = geometry,
+            pinnedRoutes = pinned,
             preferences = prefs,
         )
     }

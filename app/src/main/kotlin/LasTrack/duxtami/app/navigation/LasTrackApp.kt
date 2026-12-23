@@ -4,7 +4,16 @@ package LasTrack.duxtami.app.navigation
 
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
+import LasTrack.duxtami.app.core.model.NavBarStyle
 import LasTrack.duxtami.app.ui.details.RouteDetailsScreen
+import LasTrack.duxtami.app.ui.glass.GlassNavItem
+import LasTrack.duxtami.app.ui.glass.LastTrackGlassNavBar
+import LasTrack.duxtami.app.ui.glass.LocalAppBackdrop
+import LasTrack.duxtami.app.ui.glass.LocalGlassEffectConfig
+import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.layerBackdrop
+import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.rememberLayerBackdrop
+import LasTrack.duxtami.app.ui.glass.isGlassAllowed
+import LasTrack.duxtami.app.ui.glass.rememberLastTrackGlassConfig
 import LasTrack.duxtami.app.ui.home.HomeScreen
 import LasTrack.duxtami.app.ui.importflow.ImportEvent
 import LasTrack.duxtami.app.ui.importflow.ImportHost
@@ -15,6 +24,13 @@ import LasTrack.duxtami.app.ui.routes.RoutesScreen
 import LasTrack.duxtami.app.ui.settings.SettingsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,12 +72,14 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -135,6 +153,7 @@ private fun NavHostController.navigateTopLevel(target: String) {
 
 @Composable
 fun LasTrackApp(
+    navBarStyle: NavBarStyle = NavBarStyle.LIQUID_GLASS,
     sharedPlaceInput: String? = null,
     onConsumeSharedPlace: () -> Unit = {},
     sharedFileUri: String? = null,
@@ -185,6 +204,23 @@ fun LasTrackApp(
     val destination = backStackEntry?.destination
     val showNav = destination?.hierarchy?.any { d -> topLevelDestinations.any { it.pattern == d.route } } == true
     val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val isGlassNav = !wide && navBarStyle == NavBarStyle.LIQUID_GLASS
+    val selectedTabIndex = topLevelDestinations.indexOfFirst { item ->
+        destination?.hierarchy?.any { it.route == item.pattern } == true
+    }.coerceAtLeast(0)
+
+    val glassItems = topLevelDestinations.map { item ->
+        GlassNavItem(
+            route = item.target,
+            label = stringResource(item.label),
+            selectedIcon = item.selectedIcon,
+            unselectedIcon = item.icon,
+        )
+    }
+
+    val glassConfig = rememberLastTrackGlassConfig()
+    val appBackdrop = rememberLayerBackdrop()
+    val useGlassBackdrop = isGlassNav && isGlassAllowed()
 
     Row(Modifier.fillMaxSize()) {
         if (wide && showNav) {
@@ -200,38 +236,102 @@ fun LasTrackApp(
                 }
             }
         }
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            contentWindowInsets = WindowInsets(0),
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                if (!wide && showNav) {
-                    NavigationBar {
-                        topLevelDestinations.forEach { item ->
-                            val selected = destination?.hierarchy?.any { it.route == item.pattern } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navController.navigateTopLevel(item.target) },
-                                icon = { Icon(if (selected) item.selectedIcon else item.icon, contentDescription = null) },
-                                label = { androidx.compose.material3.Text(stringResource(item.label)) },
-                            )
+
+        if (isGlassNav) {
+            CompositionLocalProvider(
+                LocalAppBackdrop provides appBackdrop,
+                LocalGlassEffectConfig provides glassConfig,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .then(
+                                if (useGlassBackdrop && showNav) {
+                                    Modifier.layerBackdrop(appBackdrop)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        AppNavHost(
+                            navController = navController,
+                            onImportClick = launchImport,
+                            sharedPlaceInput = activePlaceForSavedTab,
+                            onConsumeSharedPlace = { activePlaceForSavedTab = null },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showNav,
+                        enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 2 },
+                        exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
+                        LastTrackGlassNavBar(
+                            items = glassItems,
+                            selectedIndex = selectedTabIndex,
+                            onItemSelected = { index ->
+                                topLevelDestinations.getOrNull(index)?.let {
+                                    navController.navigateTopLevel(it.target)
+                                }
+                            },
+                        )
+                    }
+
+                    SnackbarHost(
+                        hostState = snackbar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                bottom = if (showNav) 96.dp else 16.dp,
+                            ),
+                    )
+                }
+            }
+        } else {
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                contentWindowInsets = WindowInsets(0),
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = {
+                    if (!wide && showNav) {
+                        NavigationBar {
+                            topLevelDestinations.forEach { item ->
+                                val selected = destination?.hierarchy?.any { it.route == item.pattern } == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navController.navigateTopLevel(item.target) },
+                                    icon = { Icon(if (selected) item.selectedIcon else item.icon, contentDescription = null) },
+                                    label = { androidx.compose.material3.Text(stringResource(item.label)) },
+                                )
+                            }
                         }
                     }
+                },
+            ) { padding ->
+                val insetModifier = when {
+                    wide && showNav -> Modifier.navigationBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                    wide -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    else -> Modifier
                 }
-            },
-        ) { padding ->
-            val insetModifier = when {
-                wide && showNav -> Modifier.navigationBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                wide -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                else -> Modifier
-            }
-            Box(Modifier.fillMaxSize().padding(padding).then(insetModifier)) {
-                AppNavHost(
-                    navController = navController,
-                    onImportClick = launchImport,
-                    sharedPlaceInput = activePlaceForSavedTab,
-                    onConsumeSharedPlace = { activePlaceForSavedTab = null },
-                )
+                Box(Modifier.fillMaxSize().padding(padding).then(insetModifier)) {
+                    AppNavHost(
+                        navController = navController,
+                        onImportClick = launchImport,
+                        sharedPlaceInput = activePlaceForSavedTab,
+                        onConsumeSharedPlace = { activePlaceForSavedTab = null },
+                    )
+                }
             }
         }
     }

@@ -1,0 +1,234 @@
+@file:OptIn(ExperimentalSharedTransitionApi::class)
+
+/*
+ * Adapted from Hotaro26/brik (BrikGlassNavBar.kt), Apache License 2.0.
+ * https://github.com/Hotaro26/brik
+ *
+ * Uses the vendored FloatingTabBar (elyesmansour/compose-floating-tab-bar),
+ * Kyant0/backdrop, and Kyant0/Capsule liquid glass stack (all Apache 2.0).
+ */
+
+package LasTrack.duxtami.app.ui.glass
+
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import LasTrack.duxtami.app.ui.glass.floatingtabbar.FloatingTabBar
+import LasTrack.duxtami.app.ui.glass.floatingtabbar.FloatingTabBarDefaults
+import LasTrack.duxtami.app.ui.glass.floatingtabbar.FloatingTabBarInlineBehavior
+import LasTrack.duxtami.app.ui.glass.floatingtabbar.LocalTabBarBackdropFrozen
+import LasTrack.duxtami.app.ui.glass.floatingtabbar.rememberFloatingTabBarScrollConnection
+import LasTrack.duxtami.app.ui.glass.shapes.ContinuousRoundedRectangle
+
+private val NavBarShape = ContinuousRoundedRectangle(percent = 50)
+private val NavBarMinTabWidth = 64.dp
+private val NavBarMaxTabWidth = 98.dp
+
+/**
+ * Navigation item rendered inside [LastTrackGlassNavBar].
+ */
+@Immutable
+data class GlassNavItem(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+/**
+ * Builds LastTrack's monochrome liquid glass configuration matched to the active surface theme.
+ */
+@Composable
+fun rememberLastTrackGlassConfig(): GlassEffectConfig {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return remember(isDark) {
+        if (isDark) {
+            GlassEffectConfig(
+                globalEnabled = true,
+                vibrancy = 1.2f,
+                blurRadius = 3f,
+                lensHeight = 0.42f,
+                lensAmount = 0.62f,
+                chromaticAberration = true,
+                depthEffect = true,
+                surfaceTintColor = Color(0xFF4A4A4E),
+                highlightColor = Color.White,
+                highlightOpacity = 0.55f,
+                style = GlassStyle.LIQUID,
+                puckColor = Color.White,
+                puckOpacity = 0.16f,
+                surfaceOpacity = 0.42f,
+                navBarEnabled = true
+            )
+        } else {
+            GlassEffectConfig(
+                globalEnabled = true,
+                vibrancy = 1.1f,
+                blurRadius = 3f,
+                lensHeight = 0.38f,
+                lensAmount = 0.55f,
+                chromaticAberration = true,
+                depthEffect = true,
+                surfaceTintColor = Color(0xFFFAFAFA),
+                highlightColor = Color.White,
+                highlightOpacity = 0.65f,
+                style = GlassStyle.LIQUID,
+                puckColor = Color(0xFF161616),
+                puckOpacity = 0.09f,
+                surfaceOpacity = 0.52f,
+                navBarEnabled = true
+            )
+        }
+    }
+}
+
+/**
+ * Floating Liquid Glass bottom navigation tabs for LastTrack.
+ *
+ * Uses [FloatingTabBarInlineBehavior.Never] so the pill remains full-size while scrolling,
+ * samples the screen content behind it via [LocalAppBackdrop] on Android 12+ (with AGSL lens
+ * refraction on Android 13+), and falls back gracefully to a monochrome floating pill on
+ * Android 9–11 or low-RAM devices.
+ */
+@Composable
+fun LastTrackGlassNavBar(
+    items: List<GlassNavItem>,
+    selectedIndex: Int,
+    onItemSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    glassConfig: GlassEffectConfig = LocalGlassEffectConfig.current
+) {
+    val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val useGlass = glassConfig.isEnabledFor(GlassComponent.NAV_BAR) && isGlassAllowed()
+
+    val backgroundColor = if (useGlass) {
+        Color.Transparent
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+
+    val selectedContentColor = MaterialTheme.colorScheme.onSurface
+    val unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val scrollConnection = rememberFloatingTabBarScrollConnection(
+        initialIsInline = false,
+        inlineBehavior = FloatingTabBarInlineBehavior.Never
+    )
+
+    CompositionLocalProvider(LocalGlassEffectConfig provides glassConfig) {
+        val tabBarContentModifier = if (useGlass) {
+            Modifier.liquidGlass(
+                config = glassConfig,
+                shape = NavBarShape,
+                highlightAlpha = glassConfig.highlightOpacity,
+                frozen = LocalTabBarBackdropFrozen.current
+            )
+        } else {
+            Modifier
+        }
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(bottom = navBarBottomInset + 12.dp, start = 20.dp, end = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BoxWithConstraints {
+                val tabWidth = if (items.isEmpty()) {
+                    NavBarMaxTabWidth
+                } else {
+                    (maxWidth / items.size).coerceIn(NavBarMinTabWidth, NavBarMaxTabWidth)
+                }
+
+                FloatingTabBar(
+                    selectedTabKey = selectedIndex,
+                    scrollConnection = scrollConnection,
+                    modifier = Modifier.wrapContentWidth(),
+                    tabBarContentModifier = tabBarContentModifier,
+                    elevations = FloatingTabBarDefaults.elevations(
+                        inlineElevation = 0.dp,
+                        expandedElevation = 0.dp
+                    ),
+                    colors = FloatingTabBarDefaults.colors(
+                        backgroundColor = backgroundColor,
+                        accessoryBackgroundColor = backgroundColor
+                    ),
+                    sizes = FloatingTabBarDefaults.sizes(
+                        tabBarContentPadding = PaddingValues(vertical = 5.dp, horizontal = 5.dp),
+                        tabExpandedContentPadding = PaddingValues(vertical = 7.dp, horizontal = 7.dp),
+                        tabInlineContentPadding = PaddingValues(8.dp),
+                        tabWidth = tabWidth
+                    ),
+                    backdrop = if (useGlass) LocalAppBackdrop.current else null,
+                    accentColor = selectedContentColor
+                ) {
+                    items.forEachIndexed { index, item ->
+                        val isSelected = selectedIndex == index
+                        tab(
+                            key = index,
+                            title = {
+                                val itemColor by animateColorAsState(
+                                    targetValue = if (isSelected) selectedContentColor else unselectedContentColor,
+                                    animationSpec = tween(durationMillis = 220),
+                                    label = "glassTabTitleColor_$index"
+                                )
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = itemColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            icon = {
+                                val itemColor by animateColorAsState(
+                                    targetValue = if (isSelected) selectedContentColor else unselectedContentColor,
+                                    animationSpec = tween(durationMillis = 220),
+                                    label = "glassTabIconColor_$index"
+                                )
+                                Icon(
+                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label,
+                                    tint = itemColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            onClick = { onItemSelected(index) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
