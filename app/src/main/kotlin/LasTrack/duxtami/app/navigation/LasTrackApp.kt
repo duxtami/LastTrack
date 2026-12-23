@@ -268,7 +268,7 @@ fun LasTrackApp(
                         )
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showNav,
                         enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 2 },
                         exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
