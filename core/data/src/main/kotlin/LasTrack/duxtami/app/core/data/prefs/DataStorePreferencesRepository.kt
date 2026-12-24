@@ -118,8 +118,9 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.lastMapZoom] = next.lastMapZoom
             prefs[Keys.lastMapBearing] = next.lastMapBearing
             prefs[Keys.lastMapPitch] = next.lastMapPitch
-            if (next.activeRouteId != null) {
-                prefs[Keys.activeRouteId] = next.activeRouteId
+            val activeRoute = next.activeRouteId
+            if (activeRoute != null) {
+                prefs[Keys.activeRouteId] = activeRoute
             } else {
                 prefs.remove(Keys.activeRouteId)
             }
