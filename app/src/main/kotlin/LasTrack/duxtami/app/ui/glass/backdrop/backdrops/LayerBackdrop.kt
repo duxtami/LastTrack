@@ -118,17 +118,20 @@ class LayerBackdrop internal constructor(
     ) {
         val coordinates = coordinates ?: return
         val layerCoordinates = layerCoordinates ?: return
+        if (!coordinates.isAttached || !layerCoordinates.isAttached) return
+        val offset = try {
+            layerCoordinates.localPositionOf(coordinates)
+        } catch (_: Exception) {
+            try {
+                coordinates.positionInWindow() - layerCoordinates.positionInWindow()
+            } catch (_: Exception) {
+                return
+            }
+        }
         withTransform({
             if (layerBlock != null) {
                 with(obtainInverseLayerScope()) { inverseTransform(density, layerBlock) }
             }
-            val offset =
-                try {
-                    layerCoordinates.localPositionOf(coordinates)
-                } catch (_: Exception) {
-                    // TODO: outer transformations lead to wrong position calculation
-                    coordinates.positionInWindow() - layerCoordinates.positionInWindow()
-                }
             translate(-offset.x, -offset.y)
         }) {
             drawLayer(graphicsLayer)

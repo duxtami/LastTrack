@@ -18,6 +18,7 @@ import LasTrack.duxtami.app.ui.home.HomeScreen
 import LasTrack.duxtami.app.ui.importflow.ImportEvent
 import LasTrack.duxtami.app.ui.importflow.ImportHost
 import LasTrack.duxtami.app.ui.importflow.ImportViewModel
+import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.maps.MapsScreen
 import LasTrack.duxtami.app.ui.places.SavedPlacesScreen
 import LasTrack.duxtami.app.ui.routes.RoutesScreen
@@ -146,10 +147,15 @@ private fun NavHostController.navigateTopLevel(target: String) {
     val currentRoute = currentDestination?.route
     if (currentRoute == target) return
     if (target == Routes.MAPS && currentRoute == Routes.MAPS_PATTERN) return
-    navigate(target) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
+    AppLogger.i("Nav", "Tab switch -> $target (from ${currentRoute ?: "none"})")
+    runCatching {
+        navigate(target) {
+            popUpTo(graph.findStartDestination().id) { saveState = false }
+            launchSingleTop = true
+            restoreState = false
+        }
+    }.onFailure { err ->
+        AppLogger.e("Nav", "Failed navigating to $target", err)
     }
 }
 
@@ -413,8 +419,9 @@ fun LasTrackApp(
                                 val parsed = CoordinateParser.resolveAndParse(raw)
                                 if (parsed != null) {
                                     val encTitle = URLEncoder.encode(parsed.suggestedName ?: "Shared Location", "UTF-8")
+                                    AppLogger.i("Nav", "Shared location -> maps")
                                     navController.navigate("maps?lat=${parsed.latitude}&lon=${parsed.longitude}&title=$encTitle") {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = false }
                                         launchSingleTop = true
                                         restoreState = false
                                     }
@@ -504,12 +511,13 @@ private fun AppNavHost(
             SavedPlacesScreen(
                 onOpenOnMap = { lat, lon, name ->
                     val encodedTitle = runCatching { java.net.URLEncoder.encode(name, "UTF-8") }.getOrDefault(name)
+                    AppLogger.i("Nav", "SavedPlace -> maps ($name)")
                     navController.navigate("maps?lat=$lat&lon=$lon&title=$encodedTitle") {
                         popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
+                            saveState = false
                         }
                         launchSingleTop = true
-                        restoreState = true
+                        restoreState = false
                     }
                 },
                 sharedPlaceInput = sharedPlaceInput,

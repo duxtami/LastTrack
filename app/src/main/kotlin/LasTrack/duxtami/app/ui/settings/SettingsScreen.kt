@@ -17,6 +17,8 @@ import LasTrack.duxtami.app.core.model.WaypointMarkerStyle
 import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.ChoiceDialog
+import LasTrack.duxtami.app.ui.logs.AppLogger
+import LasTrack.duxtami.app.ui.logs.LogsScreen
 import LasTrack.duxtami.app.ui.maps.MapMarkerArt
 import LasTrack.duxtami.app.ui.maps.MapboxSetupDialog
 import LasTrack.duxtami.app.ui.maps.providerName
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -75,6 +78,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -148,6 +152,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var showBackupRestore by remember { mutableStateOf(false) }
+    var showLogs by remember { mutableStateOf(false) }
+    val hasRecentCrash = remember { AppLogger.hasRecentCrash(context) }
 
     val versionName = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.2.0"
@@ -159,6 +165,12 @@ fun SettingsScreen(
             backupManager = viewModel.backupManager,
             onBack = { showBackupRestore = false },
         )
+        return
+    }
+
+    if (showLogs) {
+        BackHandler { showLogs = false }
+        LogsScreen(onBack = { showLogs = false })
         return
     }
 
@@ -203,6 +215,28 @@ fun SettingsScreen(
                     .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                if (hasRecentCrash) {
+                    Surface(
+                        onClick = { showLogs = true },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Recent crash detected", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                                Text("Tap to view, copy, or share diagnostic logs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+
                 // =============================================================
                 // 1. Appearance & Expressive Theme
                 // =============================================================
@@ -773,6 +807,31 @@ fun SettingsScreen(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                             headlineContent = { Text(stringResource(R.string.about_privacy)) },
+                            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        )
+                    }
+
+                    Surface(
+                        shape = GroupedItemShapes.Middle,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { showLogs = true },
+                    ) {
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                Icon(
+                                    Icons.Filled.BugReport,
+                                    contentDescription = null,
+                                    tint = if (hasRecentCrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            headlineContent = { Text("Crash & App Logs") },
+                            supportingContent = {
+                                Text(
+                                    text = if (hasRecentCrash) "Recent crash detected — tap to view" else "View, copy, or share diagnostic logs",
+                                    color = if (hasRecentCrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
                             trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
                         )
                     }

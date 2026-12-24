@@ -8,6 +8,7 @@ import LasTrack.duxtami.app.core.model.RouteLineStyle
 import LasTrack.duxtami.app.core.parser.GeoMath
 import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.core.model.SavedPlace
+import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
 import androidx.compose.foundation.layout.Box
@@ -237,24 +238,33 @@ fun MapboxLiveMap(
         onCreated(controller)
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
+        var isDisposed = false
         val idleSubscription = mapView.mapboxMap.subscribeMapIdle {
-            val state = mapView.mapboxMap.cameraState
-            cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
-            val (box, zoom) = controller.viewport()
-            viewportCallback(box, zoom)
+            if (isDisposed) return@subscribeMapIdle
+            runCatching {
+                val state = mapView.mapboxMap.cameraState
+                cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
+                val (box, zoom) = controller.viewport()
+                viewportCallback(box, zoom)
+            }.onFailure { AppLogger.w("Mapbox", "Idle callback error", it) }
         }
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
+            if (isDisposed) return@subscribeMapLoadingError
             val msg = event.message
             // Automatically recover from HTTP 429 rate-limit errors on Mapbox Satellite tiles
             // by seamlessly switching to keyless high-res Esri Satellite Imagery + labels!
             val isRateLimited = msg.contains("429") || msg.contains("rate limit", ignoreCase = true)
+            AppLogger.w("Mapbox", "Map loading error (rateLimited=$isRateLimited): $msg")
             if (isRateLimited && basemapId == "mapbox_satellite" && !satelliteFallbackApplied) {
                 satelliteFallbackApplied = true
                 loadingError = null
-                mapView.mapboxMap.loadStyle(SATELLITE_FALLBACK_STYLE_JSON) {
-                    if (layers == null) layers = MapboxLayers(mapView)
-                    styleRevision += 1
-                }
+                runCatching {
+                    mapView.mapboxMap.loadStyle(SATELLITE_FALLBACK_STYLE_JSON) {
+                        if (isDisposed) return@loadStyle
+                        if (layers == null) layers = MapboxLayers(mapView)
+                        styleRevision += 1
+                    }
+                }.onFailure { AppLogger.e("Mapbox", "Satellite fallback style failed", it) }
             } else if (!isRateLimited) {
                 loadingError = "Mapbox: $msg"
             } else {
@@ -262,22 +272,26 @@ fun MapboxLiveMap(
             }
         }
         val observer = LifecycleEventObserver { _, event ->
+            if (isDisposed) return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_START -> runCatching { mapView.onStart() }
+                Lifecycle.Event.ON_STOP -> runCatching { mapView.onStop() }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStart()
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) runCatching { mapView.onStart() }
         onDispose {
-            val state = mapView.mapboxMap.cameraState
-            cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
-            idleSubscription.cancel()
-            errorSubscription.cancel()
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onStop()
-            mapView.onDestroy()
+            isDisposed = true
+            runCatching {
+                val state = mapView.mapboxMap.cameraState
+                cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
+            }
+            runCatching { idleSubscription.cancel() }
+            runCatching { errorSubscription.cancel() }
+            runCatching { lifecycleOwner.lifecycle.removeObserver(observer) }
+            runCatching { mapView.onStop() }
+            runCatching { mapView.onDestroy() }
         }
     }
 

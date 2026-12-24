@@ -86,7 +86,8 @@ private suspend fun fetchMiniMapTile(context: Context, lat: Double, lon: Double,
     withContext(Dispatchers.IO) {
         val n = 2.0.pow(zoom.toDouble())
         val x = (((lon + 180.0) / 360.0) * n).toInt().coerceIn(0, n.toInt() - 1)
-        val latRad = lat * PI / 180.0
+        val clampedLat = lat.coerceIn(-85.0511, 85.0511)
+        val latRad = clampedLat * PI / 180.0
         val y = (((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0) * n).toInt().coerceIn(0, n.toInt() - 1)
         val key = "esri_${zoom}_${y}_${x}"
         ThumbnailCache.tileCache.get(key)?.let { return@withContext it }
@@ -265,7 +266,8 @@ fun MiniRoutePreview(
             y = offsetY + ((maxLat - lat) * scale).toFloat(),
         )
 
-        val runs = RouteColorizer.colorize(geometry!!, colorMode, solidColorArgb)
+        val geom = geometry ?: return@Canvas
+        val runs = RouteColorizer.colorize(geom, colorMode, solidColorArgb)
         runs.forEach { run ->
             if (run.points.size >= 2) {
                 val path = Path()

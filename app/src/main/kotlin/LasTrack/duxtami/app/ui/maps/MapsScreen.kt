@@ -19,10 +19,14 @@ import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.Formatters
 import LasTrack.duxtami.app.ui.common.GoogleMapsLauncher
 import LasTrack.duxtami.app.ui.details.maneuverIcon
+import LasTrack.duxtami.app.ui.glass.LocalAppBackdrop
 import LasTrack.duxtami.app.ui.glass.LocalGlassEffectConfig
 import LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar
+import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.layerBackdrop
+import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import LasTrack.duxtami.app.ui.glass.isGlassAllowed
 import LasTrack.duxtami.app.ui.glass.liquidGlass
+import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.Manifest
 import android.app.Activity
@@ -49,6 +53,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -137,6 +142,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -479,6 +485,9 @@ fun MapsScreen(
         } else activeMapbox = null
     }
 
+    val mapContentBackdrop = rememberLayerBackdrop()
+    val useRealGlassOnMapPills = useGlassPills && state.selected != MapProviderId.MAPBOX && state.selectedAvailability is MapAvailability.Ready
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (state.selectedAvailability is MapAvailability.Ready) {
             if (state.selected == MapProviderId.MAPBOX) {
@@ -530,108 +539,114 @@ fun MapsScreen(
                     )
                 }
             } else {
-                LiveMapView(
-                    modifier = Modifier.fillMaxSize(),
-                    provider = state.selected,
-                    basemapId = state.basemap?.id,
-                    initialCamera = state.cameraState,
-                    autoFitRouteId = state.autoFitPendingRouteId,
-                    geometry = state.routeGeometry,
-                    pinnedRoutes = state.pinnedRoutes,
-                    recordedPoints = state.recordedPoints,
-                    recordedSegmentStarts = state.recordedSegmentStarts,
-                    parkedBike = state.parkedBike,
-                    nearbyPois = state.nearbyPois,
-                    savedPlaces = state.savedPlaces,
-                    selectedPlace = selectedPlace,
-                    preferences = state.preferences,
-                    onMapCreated = { activeMapView = it },
-                    onLocationOverlayCreated = { locationOverlayRef = it },
-                    onCameraChanged = viewModel::onCameraMoved,
-                    onAutoFitConsumed = viewModel::consumeAutoFit,
-                    onSurfaceBrightnessSampled = { topDark, bottomDark ->
-                        sampledTopDark = topDark
-                        sampledBottomDark = bottomDark
-                    },
-                    onViewportChanged = { box, zoom ->
-                        viewModel.refreshVisiblePois(
-                            south = box.latSouth,
-                            west = box.lonWest,
-                            north = box.latNorth,
-                            east = box.lonEast,
-                            zoom = zoom,
-                            showPlaces = state.preferences.showMapPlaces,
-                        )
-                    },
-                    onPoiClicked = { poi ->
-                        selectedPlace = SelectedMapPlace(
-                            latitude = poi.latitude,
-                            longitude = poi.longitude,
-                            title = poi.name,
-                            address = poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
-                            categoryLabel = poi.categoryLabel,
-                            suggestedCategory = poi.suggestedCategory,
-                            phone = poi.phone,
-                            website = poi.website,
-                            openingHours = poi.openingHours,
-                            cuisine = poi.cuisine,
-                            operatorName = poi.operatorName,
-                            wheelchair = poi.wheelchair,
-                            details = poi.details,
-                        )
-                        if (poi.address == null) {
-                            scope.launch {
-                                val details = PlaceSearchManager.reverseGeocode(poi.latitude, poi.longitude)
-                                if (selectedPlace?.latitude == poi.latitude && selectedPlace?.longitude == poi.longitude) {
-                                    selectedPlace = selectedPlace?.copy(address = details.address)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (useRealGlassOnMapPills) Modifier.layerBackdrop(mapContentBackdrop) else Modifier),
+                ) {
+                    LiveMapView(
+                        modifier = Modifier.fillMaxSize(),
+                        provider = state.selected,
+                        basemapId = state.basemap?.id,
+                        initialCamera = state.cameraState,
+                        autoFitRouteId = state.autoFitPendingRouteId,
+                        geometry = state.routeGeometry,
+                        pinnedRoutes = state.pinnedRoutes,
+                        recordedPoints = state.recordedPoints,
+                        recordedSegmentStarts = state.recordedSegmentStarts,
+                        parkedBike = state.parkedBike,
+                        nearbyPois = state.nearbyPois,
+                        savedPlaces = state.savedPlaces,
+                        selectedPlace = selectedPlace,
+                        preferences = state.preferences,
+                        onMapCreated = { activeMapView = it },
+                        onLocationOverlayCreated = { locationOverlayRef = it },
+                        onCameraChanged = viewModel::onCameraMoved,
+                        onAutoFitConsumed = viewModel::consumeAutoFit,
+                        onSurfaceBrightnessSampled = { topDark, bottomDark ->
+                            sampledTopDark = topDark
+                            sampledBottomDark = bottomDark
+                        },
+                        onViewportChanged = { box, zoom ->
+                            viewModel.refreshVisiblePois(
+                                south = box.latSouth,
+                                west = box.lonWest,
+                                north = box.latNorth,
+                                east = box.lonEast,
+                                zoom = zoom,
+                                showPlaces = state.preferences.showMapPlaces,
+                            )
+                        },
+                        onPoiClicked = { poi ->
+                            selectedPlace = SelectedMapPlace(
+                                latitude = poi.latitude,
+                                longitude = poi.longitude,
+                                title = poi.name,
+                                address = poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
+                                categoryLabel = poi.categoryLabel,
+                                suggestedCategory = poi.suggestedCategory,
+                                phone = poi.phone,
+                                website = poi.website,
+                                openingHours = poi.openingHours,
+                                cuisine = poi.cuisine,
+                                operatorName = poi.operatorName,
+                                wheelchair = poi.wheelchair,
+                                details = poi.details,
+                            )
+                            if (poi.address == null) {
+                                scope.launch {
+                                    val details = PlaceSearchManager.reverseGeocode(poi.latitude, poi.longitude)
+                                    if (selectedPlace?.latitude == poi.latitude && selectedPlace?.longitude == poi.longitude) {
+                                        selectedPlace = selectedPlace?.copy(address = details.address)
+                                    }
                                 }
                             }
-                        }
-                    },
-                    onSavedPlaceClicked = { place ->
-                        selectedPlace = SelectedMapPlace(
-                            latitude = place.latitude,
-                            longitude = place.longitude,
-                            title = place.name,
-                            address = place.description?.takeIf { it.isNotBlank() }
-                                ?: String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
-                            categoryLabel = place.displayCategory,
-                            suggestedCategory = place.category,
-                        )
-                    },
-                    onMapClicked = { lat, lon ->
-                        val defaultTitle = String.format(Locale.US, "%.5f, %.5f", lat, lon)
-                        selectedPlace = SelectedMapPlace(
-                            latitude = lat,
-                            longitude = lon,
-                            title = defaultTitle,
-                            address = "Looking up real place details…",
-                            isLoading = true,
-                        )
-                        scope.launch {
-                            val details = PlaceSearchManager.reverseGeocode(lat, lon)
+                        },
+                        onSavedPlaceClicked = { place ->
+                            selectedPlace = SelectedMapPlace(
+                                latitude = place.latitude,
+                                longitude = place.longitude,
+                                title = place.name,
+                                address = place.description?.takeIf { it.isNotBlank() }
+                                    ?: String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
+                                categoryLabel = place.displayCategory,
+                                suggestedCategory = place.category,
+                            )
+                        },
+                        onMapClicked = { lat, lon ->
+                            val defaultTitle = String.format(Locale.US, "%.5f, %.5f", lat, lon)
                             selectedPlace = SelectedMapPlace(
                                 latitude = lat,
                                 longitude = lon,
-                                title = details.name,
-                                address = details.address,
-                                categoryLabel = details.categoryLabel,
-                                suggestedCategory = details.suggestedCategory,
-                                phone = details.phone,
-                                website = details.website,
-                                openingHours = details.openingHours,
-                                cuisine = details.cuisine,
-                                operatorName = details.operatorName,
-                                wheelchair = details.wheelchair,
-                                details = details.details,
-                                isLoading = false,
+                                title = defaultTitle,
+                                address = "Looking up real place details…",
+                                isLoading = true,
                             )
-                        }
-                    },
-                )
+                            scope.launch {
+                                val details = PlaceSearchManager.reverseGeocode(lat, lon)
+                                selectedPlace = SelectedMapPlace(
+                                    latitude = lat,
+                                    longitude = lon,
+                                    title = details.name,
+                                    address = details.address,
+                                    categoryLabel = details.categoryLabel,
+                                    suggestedCategory = details.suggestedCategory,
+                                    phone = details.phone,
+                                    website = details.website,
+                                    openingHours = details.openingHours,
+                                    cuisine = details.cuisine,
+                                    operatorName = details.operatorName,
+                                    wheelchair = details.wheelchair,
+                                    details = details.details,
+                                    isLoading = false,
+                                )
+                            }
+                        },
+                    )
+                }
             }
 
-            // Adaptive content colors for top Liquid Glass pills
+            // Adaptive content colors for top Liquid Glass / frosted pills
             val pillContentColor = when {
                 useGlassPills && sampledTopDark -> Color.White
                 useGlassPills && !sampledTopDark -> Color(0xFF141619)
@@ -648,6 +663,8 @@ fun MapsScreen(
                     surfaceOpacity = if (sampledTopDark) 0.54f else 0.64f,
                 )
             }
+            val frostedPillBg = if (sampledTopDark) Color(0xCC1D2025) else Color(0xDCFDFDFD)
+            val frostedPillBorder = if (sampledTopDark) BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)) else BorderStroke(0.8.dp, Color.Black.copy(alpha = 0.12f))
 
             // --- Top Expressive Map Controls Bar (Places pill hidden; works in background!) ---
             Column(
@@ -658,104 +675,123 @@ fun MapsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    // Map Provider / Style Selector Pill (100% solid when glass OFF, Liquid Glass when ON)
-                    Surface(
-                        shape = CircleShape,
-                        color = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = if (useGlassPills) 0.dp else 6.dp,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 10.dp)
-                            .then(
-                                if (useGlassPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clickable { showProviders = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Layers,
-                                contentDescription = "Map Style",
-                                tint = pillAccentColor,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "${providerName(state.selected)} · ${state.basemap?.name ?: "Default"}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = pillContentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
+                CompositionLocalProvider(LocalAppBackdrop provides mapContentBackdrop) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Open in Google Maps Pill
+                        // Map Provider / Style Selector Pill (solid when glass OFF, Liquid Glass on osmdroid, frosted on Mapbox)
                         Surface(
                             shape = CircleShape,
-                            color = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = if (useGlassPills) 0.dp else 6.dp,
-                            modifier = if (useGlassPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                            color = when {
+                                useRealGlassOnMapPills -> Color.Transparent
+                                useGlassPills -> frostedPillBg
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
+                            shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = 10.dp)
+                                .then(
+                                    if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                                ),
                         ) {
-                            IconButton(
-                                onClick = {
-                                    if (state.route != null) {
-                                        GoogleMapsLauncher.openRoute(context, state.route!!.name, state.routeGeometry)
-                                    } else {
-                                        val center = activeMapView?.mapCenter
-                                        val lat = activeMapbox?.center?.latitude() ?: center?.latitude ?: state.cameraState.latitude
-                                        val lon = activeMapbox?.center?.longitude() ?: center?.longitude ?: state.cameraState.longitude
-                                        GoogleMapsLauncher.openCoordinates(context, lat, lon, "Location")
-                                    }
-                                },
-                                modifier = Modifier.size(42.dp),
+                            Row(
+                                modifier = Modifier
+                                    .clickable { showProviders = true }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = stringResource(R.string.action_open_google_maps),
+                                    Icons.Filled.Layers,
+                                    contentDescription = "Map Style",
                                     tint = pillAccentColor,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "${providerName(state.selected)} · ${state.basemap?.name ?: "Default"}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = pillContentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
 
-                        // Search Pill
-                        Surface(
-                            shape = CircleShape,
-                            color = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
-                            shadowElevation = if (useGlassPills) 0.dp else 6.dp,
-                            modifier = if (useGlassPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            IconButton(
-                                onClick = { showSearchDialog = true },
-                                modifier = Modifier.size(42.dp),
+                            // Open in Google Maps Pill
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    useRealGlassOnMapPills -> Color.Transparent
+                                    useGlassPills -> frostedPillBg
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
+                                shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
+                                modifier = if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
                             ) {
-                                Icon(
-                                    Icons.Filled.Search,
-                                    contentDescription = "Search places",
-                                    tint = if (useGlassPills) pillContentColor else MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                IconButton(
+                                    onClick = {
+                                        val activeRoute = state.route
+                                        if (activeRoute != null) {
+                                            GoogleMapsLauncher.openRoute(context, activeRoute.name, state.routeGeometry)
+                                        } else {
+                                            val center = activeMapView?.let { runCatching { it.mapCenter }.getOrNull() }
+                                            val lat = activeMapbox?.center?.latitude() ?: center?.latitude ?: state.cameraState.latitude
+                                            val lon = activeMapbox?.center?.longitude() ?: center?.longitude ?: state.cameraState.longitude
+                                            GoogleMapsLauncher.openCoordinates(context, lat, lon, "Location")
+                                        }
+                                    },
+                                    modifier = Modifier.size(42.dp),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = stringResource(R.string.action_open_google_maps),
+                                        tint = pillAccentColor,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+
+                            // Search Pill
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    useRealGlassOnMapPills -> Color.Transparent
+                                    useGlassPills -> frostedPillBg
+                                    else -> MaterialTheme.colorScheme.primaryContainer
+                                },
+                                border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
+                                shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
+                                modifier = if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                            ) {
+                                IconButton(
+                                    onClick = { showSearchDialog = true },
+                                    modifier = Modifier.size(42.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = "Search places",
+                                        tint = if (useGlassPills) pillContentColor else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 // Route-Exact Turn-by-Turn Navigation Banner (strictly follows user's own route polyline!)
-                if (state.isNavigating && state.directionsPlan != null) {
-                    val plan = state.directionsPlan!!
+                val activePlan = state.directionsPlan
+                if (state.isNavigating && activePlan != null) {
+                    val plan = activePlan
                     val progress = state.navigationProgress
                     val step = progress?.nextStep ?: plan.steps.firstOrNull()
                     if (step != null) {
@@ -992,7 +1028,8 @@ fun MapsScreen(
                 ) {
                     Text(if (state.preferences.map3d && state.selected == MapProviderId.MAPBOX) "2D" else "3D", fontWeight = FontWeight.Bold)
                 }
-                if (activeMapView != null && activeMapView!!.mapOrientation != 0.0f) {
+                val mapOrientation = activeMapView?.let { runCatching { it.mapOrientation }.getOrDefault(0.0f) } ?: 0.0f
+                if (mapOrientation != 0.0f) {
                     SmallFloatingActionButton(
                         onClick = { activeMapView?.setMapOrientation(0.0f, true) },
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2076,8 +2113,9 @@ fun MapsScreen(
         )
     }
 
-    if (showNavStepsSheet && state.directionsPlan != null) {
-        val plan = state.directionsPlan!!
+    val sheetPlan = state.directionsPlan
+    if (showNavStepsSheet && sheetPlan != null) {
+        val plan = sheetPlan
         ModalBottomSheet(
             onDismissRequest = { showNavStepsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -2237,34 +2275,85 @@ fun LiveMapView(
     var compassOverlayRef by remember { mutableStateOf<CompassOverlay?>(null) }
     var scaleBarOverlayRef by remember { mutableStateOf<ScaleBarOverlay?>(null) }
 
+    val currentProvider by rememberUpdatedState(provider)
+    val currentBasemapId by rememberUpdatedState(basemapId)
+
     val sampleSurfaceBrightness: (MapView) -> Unit = remember(context) {
         { mv ->
-            val fallbackDark = MapTileSources.isDarkBasemap(provider, basemapId)
+            val fallbackDark = MapTileSources.isDarkBasemap(currentProvider, currentBasemapId)
             val activity = context as? Activity
-            if (activity != null && mv.width > 40 && mv.height > 200 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val loc = IntArray(2)
-                mv.getLocationInWindow(loc)
-                val win = activity.window
-                val sampleTop = Rect(loc[0] + mv.width / 6, loc[1] + 24, loc[0] + mv.width * 5 / 6, loc[1] + (mv.height * 0.14f).toInt().coerceAtLeast(60))
-                val sampleBot = Rect(loc[0] + mv.width / 6, loc[1] + (mv.height * 0.84f).toInt(), loc[0] + mv.width * 5 / 6, loc[1] + (mv.height * 0.96f).toInt())
-                val handler = Handler(Looper.getMainLooper())
-                var topRes = fallbackDark
-                var botRes = fallbackDark
-                val topBmp = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)
-                val botBmp = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)
+            if (activity != null &&
+                !activity.isFinishing &&
+                !activity.isDestroyed &&
+                mv.isAttachedToWindow &&
+                mv.width > 40 &&
+                mv.height > 200 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ) {
                 runCatching {
-                    PixelCopy.request(win, sampleTop, topBmp, { code1 ->
-                        if (code1 == PixelCopy.SUCCESS) topRes = averageLuminance(topBmp) < 0.50
-                        topBmp.recycle()
-                        PixelCopy.request(win, sampleBot, botBmp, { code2 ->
-                            if (code2 == PixelCopy.SUCCESS) botRes = averageLuminance(botBmp) < 0.50
-                            botBmp.recycle()
-                            currentBrightnessSampled(topRes, botRes)
+                    val decor = activity.window?.decorView
+                    if (decor == null || decor.width <= 0 || decor.height <= 0) {
+                        currentBrightnessSampled(fallbackDark, fallbackDark)
+                        return@runCatching
+                    }
+                    val loc = IntArray(2)
+                    mv.getLocationInWindow(loc)
+                    val maxW = decor.width
+                    val maxH = decor.height
+                    val left = (loc[0] + mv.width / 6).coerceIn(0, maxW - 1)
+                    val right = (loc[0] + mv.width * 5 / 6).coerceIn(left + 1, maxW)
+                    val topY1 = (loc[1] + 24).coerceIn(0, maxH - 1)
+                    val topY2 = (loc[1] + (mv.height * 0.14f).toInt().coerceAtLeast(60)).coerceIn(topY1 + 1, maxH)
+                    val botY1 = (loc[1] + (mv.height * 0.84f).toInt()).coerceIn(0, maxH - 1)
+                    val botY2 = (loc[1] + (mv.height * 0.96f).toInt()).coerceIn(botY1 + 1, maxH)
+                    val sampleTop = Rect(left, topY1, right, topY2)
+                    val sampleBot = Rect(left, botY1, right, botY2)
+                    val win = activity.window
+                    if (win == null || sampleTop.width() <= 0 || sampleTop.height() <= 0 || sampleBot.width() <= 0 || sampleBot.height() <= 0) {
+                        currentBrightnessSampled(fallbackDark, fallbackDark)
+                        return@runCatching
+                    }
+                    val handler = Handler(Looper.getMainLooper())
+                    var topRes = fallbackDark
+                    var botRes = fallbackDark
+                    val topBmp = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)
+                    val botBmp = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)
+                    val safeRecycle: (Bitmap) -> Unit = { b -> if (!b.isRecycled) runCatching { b.recycle() } }
+                    runCatching {
+                        PixelCopy.request(win, sampleTop, topBmp, { code1 ->
+                            runCatching {
+                                if (code1 == PixelCopy.SUCCESS && !topBmp.isRecycled) {
+                                    topRes = averageLuminance(topBmp) < 0.50
+                                }
+                                safeRecycle(topBmp)
+                                if (!activity.isFinishing && !activity.isDestroyed && mv.isAttachedToWindow) {
+                                    PixelCopy.request(win, sampleBot, botBmp, { code2 ->
+                                        runCatching {
+                                            if (code2 == PixelCopy.SUCCESS && !botBmp.isRecycled) {
+                                                botRes = averageLuminance(botBmp) < 0.50
+                                            }
+                                            safeRecycle(botBmp)
+                                            currentBrightnessSampled(topRes, botRes)
+                                        }.onFailure {
+                                            safeRecycle(botBmp)
+                                            currentBrightnessSampled(fallbackDark, fallbackDark)
+                                        }
+                                    }, handler)
+                                } else {
+                                    safeRecycle(botBmp)
+                                }
+                            }.onFailure {
+                                safeRecycle(topBmp)
+                                safeRecycle(botBmp)
+                                currentBrightnessSampled(fallbackDark, fallbackDark)
+                            }
                         }, handler)
-                    }, handler)
+                    }.onFailure {
+                        safeRecycle(topBmp)
+                        safeRecycle(botBmp)
+                        currentBrightnessSampled(fallbackDark, fallbackDark)
+                    }
                 }.onFailure {
-                    topBmp.recycle()
-                    botBmp.recycle()
                     currentBrightnessSampled(fallbackDark, fallbackDark)
                 }
             } else {
@@ -2272,6 +2361,8 @@ fun LiveMapView(
             }
         }
     }
+
+    var isDisposed by remember { mutableStateOf(false) }
 
     val mapView = remember {
         MapView(context).apply {
@@ -2292,11 +2383,11 @@ fun LiveMapView(
 
             val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: OsmGeoPoint): Boolean {
-                    currentMapClick(p.latitude, p.longitude)
+                    if (!isDisposed) currentMapClick(p.latitude, p.longitude)
                     return true
                 }
                 override fun longPressHelper(p: OsmGeoPoint): Boolean {
-                    currentMapClick(p.latitude, p.longitude)
+                    if (!isDisposed) currentMapClick(p.latitude, p.longitude)
                     return true
                 }
             })
@@ -2317,123 +2408,151 @@ fun LiveMapView(
             overlays.add(routeOverlayFolder)
             overlays.add(dynamicOverlayFolder)
 
-            addMapListener(
-                DelayedMapListener(
-                    object : MapListener {
-                        override fun onScroll(event: ScrollEvent?): Boolean {
-                            val c = mapCenter
-                            currentCameraChanged(c.latitude, c.longitude, zoomLevelDouble, mapOrientation.toDouble(), 0.0)
-                            currentViewportChanged(boundingBox, zoomLevelDouble)
-                            sampleSurfaceBrightness(this@apply)
-                            return false
-                        }
-                        override fun onZoom(event: ZoomEvent?): Boolean {
-                            val c = mapCenter
-                            currentCameraChanged(c.latitude, c.longitude, zoomLevelDouble, mapOrientation.toDouble(), 0.0)
-                            currentViewportChanged(boundingBox, zoomLevelDouble)
-                            sampleSurfaceBrightness(this@apply)
-                            return false
-                        }
-                    },
-                    250L,
-                )
-            )
-
             onMapCreated(this)
         }
     }
 
     val orientationListener = remember(context) {
         DeviceOrientationListener(context) { heading ->
-            locOverlayRef?.let { overlay ->
-                val last = overlay.lastFix
-                if (last != null) {
-                    val updated = android.location.Location(last).apply { bearing = heading }
-                    overlay.onLocationChanged(updated, null)
+            if (!isDisposed) {
+                locOverlayRef?.let { overlay ->
+                    runCatching {
+                        val last = overlay.lastFix
+                        if (last != null) {
+                            val updated = android.location.Location(last).apply { bearing = heading }
+                            overlay.onLocationChanged(updated, null)
+                        }
+                    }
                 }
             }
         }
     }
 
     DisposableEffect(lifecycleOwner, mapView) {
+        isDisposed = false
+        val mapListener = DelayedMapListener(
+            object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean {
+                    if (isDisposed || !mapView.isAttachedToWindow) return false
+                    runCatching {
+                        val c = mapView.mapCenter
+                        currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
+                        currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
+                        sampleSurfaceBrightness(mapView)
+                    }.onFailure { AppLogger.w("Map", "onScroll callback error", it) }
+                    return false
+                }
+                override fun onZoom(event: ZoomEvent?): Boolean {
+                    if (isDisposed || !mapView.isAttachedToWindow) return false
+                    runCatching {
+                        val c = mapView.mapCenter
+                        currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
+                        currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
+                        sampleSurfaceBrightness(mapView)
+                    }.onFailure { AppLogger.w("Map", "onZoom callback error", it) }
+                    return false
+                }
+            },
+            250L,
+        )
+        mapView.addMapListener(mapListener)
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    mapView.onResume()
-                    locOverlayRef?.enableMyLocation()
-                    compassOverlayRef?.enableCompass()
-                    orientationListener.start()
+                Lifecycle.Event.ON_RESUME -> if (!isDisposed) {
+                    runCatching {
+                        mapView.onResume()
+                        locOverlayRef?.enableMyLocation()
+                        compassOverlayRef?.enableCompass()
+                        orientationListener.start()
+                    }
                 }
-                Lifecycle.Event.ON_PAUSE -> {
-                    val c = mapView.mapCenter
-                    currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
-                    orientationListener.stop()
-                    compassOverlayRef?.disableCompass()
-                    locOverlayRef?.disableMyLocation()
-                    mapView.onPause()
+                Lifecycle.Event.ON_PAUSE -> if (!isDisposed) {
+                    runCatching {
+                        val c = mapView.mapCenter
+                        currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
+                    }
+                    runCatching { orientationListener.stop() }
+                    runCatching { compassOverlayRef?.disableCompass() }
+                    runCatching { locOverlayRef?.disableMyLocation() }
+                    runCatching { mapView.onPause() }
                 }
                 else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            val c = mapView.mapCenter
-            currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
-            orientationListener.stop()
-            labelTilesOverlays.forEach {
-                mapView.overlays.remove(it)
-                it.onDetach(mapView)
+            isDisposed = true
+            runCatching { mapView.removeMapListener(mapListener) }
+            runCatching {
+                val c = mapView.mapCenter
+                currentCameraChanged(c.latitude, c.longitude, mapView.zoomLevelDouble, mapView.mapOrientation.toDouble(), 0.0)
             }
-            labelTilesOverlays.clear()
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onPause()
-            mapView.onDetach()
+            runCatching { orientationListener.stop() }
+            runCatching { compassOverlayRef?.disableCompass() }
+            runCatching { locOverlayRef?.disableMyLocation() }
+            runCatching {
+                labelTilesOverlays.forEach {
+                    mapView.overlays.remove(it)
+                    it.onDetach(mapView)
+                }
+                labelTilesOverlays.clear()
+            }
+            runCatching { lifecycleOwner.lifecycle.removeObserver(observer) }
+            runCatching { mapView.onPause() }
+            runCatching { mapView.onDetach() }
         }
     }
 
     // Tile Source, Dark Filter, Overlays & Live Places sync
     LaunchedEffect(provider, basemapId) {
-        val tileSource = MapTileSources.resolve(provider, basemapId)
-        mapView.setTileSource(tileSource)
-        mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
+        if (isDisposed) return@LaunchedEffect
+        runCatching {
+            val tileSource = MapTileSources.resolve(provider, basemapId)
+            AppLogger.i("Map", "Provider=$provider basemap=${basemapId ?: "default"} tileSource=${tileSource.name()}")
+            mapView.setTileSource(tileSource)
+            mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
 
-        val darkFilter = if (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark") {
-            MapTileSources.createOsmBlackColorFilter()
-        } else if (MapTileSources.isDarkFilterRequired(provider, basemapId)) {
-            MapTileSources.createGoogleDarkColorFilter()
-        } else {
-            null
-        }
-        mapView.overlayManager.tilesOverlay.setColorFilter(darkFilter)
-        mapView.overlayManager.tilesOverlay.loadingBackgroundColor =
-            if (MapTileSources.isDarkBasemap(provider, basemapId)) {
-                android.graphics.Color.BLACK
+            val darkFilter = if (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark") {
+                MapTileSources.createOsmBlackColorFilter()
+            } else if (MapTileSources.isDarkFilterRequired(provider, basemapId)) {
+                MapTileSources.createGoogleDarkColorFilter()
             } else {
-                android.graphics.Color.parseColor("#E8ECEA")
+                null
+            }
+            mapView.overlayManager.tilesOverlay.setColorFilter(darkFilter)
+            mapView.overlayManager.tilesOverlay.loadingBackgroundColor =
+                if (MapTileSources.isDarkBasemap(provider, basemapId)) {
+                    android.graphics.Color.BLACK
+                } else {
+                    android.graphics.Color.parseColor("#E8ECEA")
+                }
+
+            labelTilesOverlays.forEach {
+                mapView.overlays.remove(it)
+                it.onDetach(mapView)
+            }
+            labelTilesOverlays.clear()
+
+            val overlaysToAdd = MapTileSources.resolveOverlays(provider, basemapId)
+            overlaysToAdd.forEach { overlaySource ->
+                val tileProvider = MapTileProviderBasic(context, overlaySource)
+                val newOverlay = TilesOverlay(tileProvider, context).apply {
+                    loadingBackgroundColor = android.graphics.Color.TRANSPARENT
+                    loadingLineColor = android.graphics.Color.TRANSPARENT
+                }
+                val insertIdx = mapView.overlays.indexOf(poiOverlayFolder).let { if (it >= 0) it else 0 }
+                mapView.overlays.add(insertIdx, newOverlay)
+                labelTilesOverlays.add(newOverlay)
             }
 
-        labelTilesOverlays.forEach {
-            mapView.overlays.remove(it)
-            it.onDetach(mapView)
+            mapView.invalidate()
+            val isDark = MapTileSources.isDarkBasemap(provider, basemapId)
+            currentBrightnessSampled(isDark, isDark)
+            onViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
+        }.onFailure { err ->
+            AppLogger.e("Map", "Failed configuring tile source for $provider/$basemapId", err)
         }
-        labelTilesOverlays.clear()
-
-        val overlaysToAdd = MapTileSources.resolveOverlays(provider, basemapId)
-        overlaysToAdd.forEach { overlaySource ->
-            val tileProvider = MapTileProviderBasic(context, overlaySource)
-            val newOverlay = TilesOverlay(tileProvider, context).apply {
-                loadingBackgroundColor = android.graphics.Color.TRANSPARENT
-                loadingLineColor = android.graphics.Color.TRANSPARENT
-            }
-            val insertIdx = mapView.overlays.indexOf(poiOverlayFolder).let { if (it >= 0) it else 0 }
-            mapView.overlays.add(insertIdx, newOverlay)
-            labelTilesOverlays.add(newOverlay)
-        }
-
-        mapView.invalidate()
-        val isDark = MapTileSources.isDarkBasemap(provider, basemapId)
-        currentBrightnessSampled(isDark, isDark)
-        onViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
     }
 
     LaunchedEffect(preferences.showCompass, preferences.showScale) {

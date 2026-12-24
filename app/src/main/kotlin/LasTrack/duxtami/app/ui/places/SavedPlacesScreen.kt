@@ -667,8 +667,8 @@ fun SavedPlaceRow(
         }
     }
     val pinColor = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
-    val hasPhoto = !place.imagePath.isNullOrBlank()
-    val showPhoto = hasPhoto && previewMode == ListPreviewMode.CUSTOM_IMAGE
+    val imgPath = place.imagePath?.takeIf { it.isNotBlank() }
+    val showPhoto = imgPath != null && previewMode == ListPreviewMode.CUSTOM_IMAGE
 
     Row(
         modifier = Modifier
@@ -682,14 +682,14 @@ fun SavedPlaceRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Left-side Thumbnail: Custom photo OR Mini Map View
-        if (showPhoto) {
+        if (showPhoto && imgPath != null) {
             AsyncLocalThumbnail(
-                imagePath = place.imagePath!!,
+                imagePath = imgPath,
                 contentDescription = place.name,
                 modifier = Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onViewImage(place.imagePath!!) },
+                    .clickable { onViewImage(imgPath) },
             )
         } else {
             MiniPlaceMapPreview(

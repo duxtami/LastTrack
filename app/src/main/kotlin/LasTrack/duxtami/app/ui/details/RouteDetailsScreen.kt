@@ -228,16 +228,17 @@ fun RouteDetailsScreen(
                     .padding(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val activePlan = directionsPlan ?: return@Column
                 Text("Route Turn-by-Turn Steps", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "Generated 100% from your exact route line (${directionsPlan!!.steps.size} steps)",
+                    "Generated 100% from your exact route line (${activePlan.steps.size} steps)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
-                directionsPlan!!.steps.forEachIndexed { idx, step ->
+                activePlan.steps.forEachIndexed { idx, step ->
                     Surface(
-                        shape = GroupedItemShapes.forIndex(idx, directionsPlan!!.steps.size),
+                        shape = GroupedItemShapes.forIndex(idx, activePlan.steps.size),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
