@@ -103,6 +103,7 @@ internal const val MIN_GLASS_RESOLUTION_SCALE = 0.30f
 internal const val FULL_QUALITY_BLUR_DP = 8f
 
 val LocalGlassEffectConfig = staticCompositionLocalOf { GlassEffectConfig() }
+val LocalIsGlassNavBar = staticCompositionLocalOf { false }
 val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { LasTrack.duxtami.app.ui.glass.backdrop.backdrops.emptyBackdrop() }
 val LocalBackdropLoopBucket = staticCompositionLocalOf<(() -> Int)?> { null }
 

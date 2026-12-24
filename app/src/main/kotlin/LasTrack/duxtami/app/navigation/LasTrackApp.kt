@@ -106,14 +106,14 @@ object Routes {
     const val HOME = "home"
     const val ROUTES_PATTERN = "routes?search={search}"
     const val ROUTES = "routes"
-    const val MAPS_PATTERN = "maps?routeId={routeId}&lat={lat}&lon={lon}&title={title}"
+    const val MAPS_PATTERN = "maps?routeId={routeId}&lat={lat}&lon={lon}&title={title}&navigate={navigate}"
     const val MAPS = "maps"
     const val SAVED = "saved"
     const val SETTINGS = "settings"
     const val DETAILS_PATTERN = "details/{routeId}"
 
     fun details(id: String) = "details/$id"
-    fun mapsFor(id: String) = "maps?routeId=$id"
+    fun mapsFor(id: String, startNavigation: Boolean = false) = "maps?routeId=$id&navigate=$startNavigation"
     fun routesSearch() = "routes?search=true"
 }
 
@@ -143,17 +143,20 @@ private val importMimeTypes = arrayOf(
 )
 
 private fun NavHostController.navigateTopLevel(target: String) {
-    if (currentDestination?.route == target) return
+    val currentRoute = currentDestination?.route
+    if (currentRoute == target) return
+    if (target == Routes.MAPS && currentRoute == Routes.MAPS_PATTERN) return
     navigate(target) {
-        popUpTo(graph.findStartDestination().id) { saveState = false }
+        popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
-        restoreState = false
+        restoreState = true
     }
 }
 
 @Composable
 fun LasTrackApp(
     navBarStyle: NavBarStyle = NavBarStyle.LIQUID_GLASS,
+    mapBottomDark: Boolean? = null,
     sharedPlaceInput: String? = null,
     onConsumeSharedPlace: () -> Unit = {},
     sharedFileUri: String? = null,
@@ -218,7 +221,9 @@ fun LasTrackApp(
         )
     }
 
-    val glassConfig = rememberLastTrackGlassConfig()
+    val isOnMapsTab = destination?.hierarchy?.any { it.route == Routes.MAPS_PATTERN } == true
+    val effectiveMapBottomDark = if (isOnMapsTab) mapBottomDark else null
+    val glassConfig = rememberLastTrackGlassConfig(forceDarkBackdrop = effectiveMapBottomDark)
     val appBackdrop = rememberLayerBackdrop()
     val useGlassBackdrop = isGlassNav && isGlassAllowed()
 
@@ -241,6 +246,7 @@ fun LasTrackApp(
             CompositionLocalProvider(
                 LocalAppBackdrop provides appBackdrop,
                 LocalGlassEffectConfig provides glassConfig,
+                LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar provides true,
             ) {
                 Box(
                     modifier = Modifier
@@ -277,6 +283,8 @@ fun LasTrackApp(
                         LastTrackGlassNavBar(
                             items = glassItems,
                             selectedIndex = selectedTabIndex,
+                            forceDarkBackdrop = effectiveMapBottomDark,
+                            glassConfig = glassConfig,
                             onItemSelected = { index ->
                                 topLevelDestinations.getOrNull(index)?.let {
                                     navController.navigateTopLevel(it.target)
@@ -299,6 +307,7 @@ fun LasTrackApp(
                 }
             }
         } else {
+            CompositionLocalProvider(LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar provides false) {
             Scaffold(
                 modifier = Modifier.weight(1f),
                 contentWindowInsets = WindowInsets(0),
@@ -332,6 +341,7 @@ fun LasTrackApp(
                         onConsumeSharedPlace = { activePlaceForSavedTab = null },
                     )
                 }
+            }
             }
         }
     }
@@ -472,14 +482,23 @@ private fun AppNavHost(
                 navArgument("lat") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("lon") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("title") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("navigate") { type = NavType.BoolType; defaultValue = false },
             ),
         ) { entry ->
             val lat = entry.arguments?.getString("lat")?.toDoubleOrNull()
             val lon = entry.arguments?.getString("lon")?.toDoubleOrNull()
+            val routeId = entry.arguments?.getString("routeId")
+            val startNav = entry.arguments?.getBoolean("navigate") ?: false
             val title = entry.arguments?.getString("title")?.let {
                 runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
             }
-            MapsScreen(targetLat = lat, targetLon = lon, targetTitle = title)
+            MapsScreen(
+                targetLat = lat,
+                targetLon = lon,
+                targetTitle = title,
+                initialRouteId = routeId,
+                startNavigation = startNav,
+            )
         }
         composable(Routes.SAVED) {
             SavedPlacesScreen(
@@ -506,7 +525,8 @@ private fun AppNavHost(
         ) {
             RouteDetailsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenOnMap = { navController.navigate(Routes.mapsFor(it)) },
+                onOpenOnMap = { navController.navigate(Routes.mapsFor(it, startNavigation = false)) },
+                onStartDirections = { navController.navigate(Routes.mapsFor(it, startNavigation = true)) },
             )
         }
     }

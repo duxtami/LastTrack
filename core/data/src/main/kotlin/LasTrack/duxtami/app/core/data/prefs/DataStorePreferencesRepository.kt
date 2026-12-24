@@ -1,12 +1,15 @@
 package LasTrack.duxtami.app.core.data.prefs
 
 import LasTrack.duxtami.app.core.model.AppPreferences
+import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.PreferencesRepository
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -40,11 +43,30 @@ class DataStorePreferencesRepository @Inject constructor(
         val scale = booleanPreferencesKey("show_scale")
         val lineWidth = stringPreferencesKey("route_line_width")
         val lineStyle = stringPreferencesKey("route_line_style")
+        val routeColorMode = stringPreferencesKey("route_color_mode")
+        val routeLineColor = intPreferencesKey("route_line_color")
+        val parkingMarkerStyle = stringPreferencesKey("parking_marker_style")
+        val startMarkerStyle = stringPreferencesKey("start_marker_style")
+        val endMarkerStyle = stringPreferencesKey("end_marker_style")
+        val waypointMarkerStyle = stringPreferencesKey("waypoint_marker_style")
+        val routePreviewMode = stringPreferencesKey("route_preview_mode")
+        val placePreviewMode = stringPreferencesKey("place_preview_mode")
+        val hiddenPlaceCategories = stringSetPreferencesKey("hidden_place_categories")
+        val customPlaceChips = stringSetPreferencesKey("custom_place_chips")
         val autoOpen = booleanPreferencesKey("auto_open_imported")
         val mapboxToken = stringPreferencesKey("mapbox_access_token")
         val mapboxStyle = stringPreferencesKey("mapbox_style_uri")
         val map3d = booleanPreferencesKey("map_3d")
         val visibleRouteIds = stringSetPreferencesKey("visible_route_ids")
+        val lastMapLat = doublePreferencesKey("last_map_lat")
+        val lastMapLon = doublePreferencesKey("last_map_lon")
+        val lastMapZoom = doublePreferencesKey("last_map_zoom")
+        val lastMapBearing = doublePreferencesKey("last_map_bearing")
+        val lastMapPitch = doublePreferencesKey("last_map_pitch")
+        val activeRouteId = stringPreferencesKey("active_route_id")
+        val routeSortOrder = stringPreferencesKey("route_sort_order")
+
+        fun providerBasemap(id: MapProviderId) = stringPreferencesKey("basemap_provider_${id.name}")
     }
 
     override val preferences: Flow<AppPreferences> = context.dataStore.data
@@ -60,6 +82,14 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.amoled] = next.amoled
             prefs[Keys.mapProvider] = next.mapProvider.name
             prefs[Keys.basemap] = next.basemapId
+            MapProviderId.entries.forEach { provider ->
+                val styleId = next.providerBasemaps[provider]
+                if (styleId != null) {
+                    prefs[Keys.providerBasemap(provider)] = styleId
+                } else {
+                    prefs.remove(Keys.providerBasemap(provider))
+                }
+            }
             prefs[Keys.showMapPlaces] = next.showMapPlaces
             prefs[Keys.autoFit] = next.autoFitRoute
             prefs[Keys.startEnd] = next.showStartEndMarkers
@@ -68,16 +98,43 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.scale] = next.showScale
             prefs[Keys.lineWidth] = next.routeLineWidth.name
             prefs[Keys.lineStyle] = next.routeLineStyle.name
+            prefs[Keys.routeColorMode] = next.routeColorMode.name
+            prefs[Keys.routeLineColor] = next.routeLineColor
+            prefs[Keys.parkingMarkerStyle] = next.parkingMarkerStyle.name
+            prefs[Keys.startMarkerStyle] = next.startMarkerStyle.name
+            prefs[Keys.endMarkerStyle] = next.endMarkerStyle.name
+            prefs[Keys.waypointMarkerStyle] = next.waypointMarkerStyle.name
+            prefs[Keys.routePreviewMode] = next.routePreviewMode.name
+            prefs[Keys.placePreviewMode] = next.placePreviewMode.name
+            prefs[Keys.hiddenPlaceCategories] = next.hiddenPlaceCategories
+            prefs[Keys.customPlaceChips] = next.customPlaceChips
             prefs[Keys.autoOpen] = next.autoOpenImported
             prefs[Keys.mapboxToken] = next.mapboxAccessToken
             prefs[Keys.mapboxStyle] = next.mapboxStyleUri
             prefs[Keys.map3d] = next.map3d
             prefs[Keys.visibleRouteIds] = next.visibleRouteIds
+            prefs[Keys.lastMapLat] = next.lastMapLat
+            prefs[Keys.lastMapLon] = next.lastMapLon
+            prefs[Keys.lastMapZoom] = next.lastMapZoom
+            prefs[Keys.lastMapBearing] = next.lastMapBearing
+            prefs[Keys.lastMapPitch] = next.lastMapPitch
+            if (next.activeRouteId != null) {
+                prefs[Keys.activeRouteId] = next.activeRouteId
+            } else {
+                prefs.remove(Keys.activeRouteId)
+            }
+            prefs[Keys.routeSortOrder] = next.routeSortOrder.name
         }
     }
 
     private fun Preferences.toAppPreferences(): AppPreferences {
         val d = AppPreferences()
+        val providerBasemaps = buildMap {
+            MapProviderId.entries.forEach { provider ->
+                val value = this@toAppPreferences[Keys.providerBasemap(provider)]
+                if (!value.isNullOrBlank()) put(provider, value)
+            }
+        }
         return AppPreferences(
             themeMode = enumOrDefault(this[Keys.theme], d.themeMode),
             navBarStyle = enumOrDefault(this[Keys.navBarStyle], d.navBarStyle),
@@ -85,6 +142,7 @@ class DataStorePreferencesRepository @Inject constructor(
             amoled = this[Keys.amoled] ?: d.amoled,
             mapProvider = enumOrDefault(this[Keys.mapProvider], d.mapProvider),
             basemapId = this[Keys.basemap] ?: d.basemapId,
+            providerBasemaps = providerBasemaps,
             showMapPlaces = this[Keys.showMapPlaces] ?: d.showMapPlaces,
             autoFitRoute = this[Keys.autoFit] ?: d.autoFitRoute,
             showStartEndMarkers = this[Keys.startEnd] ?: d.showStartEndMarkers,
@@ -93,11 +151,28 @@ class DataStorePreferencesRepository @Inject constructor(
             showScale = this[Keys.scale] ?: d.showScale,
             routeLineWidth = enumOrDefault(this[Keys.lineWidth], d.routeLineWidth),
             routeLineStyle = enumOrDefault(this[Keys.lineStyle], d.routeLineStyle),
+            routeColorMode = enumOrDefault(this[Keys.routeColorMode], d.routeColorMode),
+            routeLineColor = this[Keys.routeLineColor] ?: d.routeLineColor,
+            parkingMarkerStyle = enumOrDefault(this[Keys.parkingMarkerStyle], d.parkingMarkerStyle),
+            startMarkerStyle = enumOrDefault(this[Keys.startMarkerStyle], d.startMarkerStyle),
+            endMarkerStyle = enumOrDefault(this[Keys.endMarkerStyle], d.endMarkerStyle),
+            waypointMarkerStyle = enumOrDefault(this[Keys.waypointMarkerStyle], d.waypointMarkerStyle),
+            routePreviewMode = enumOrDefault(this[Keys.routePreviewMode], d.routePreviewMode),
+            placePreviewMode = enumOrDefault(this[Keys.placePreviewMode], d.placePreviewMode),
+            hiddenPlaceCategories = this[Keys.hiddenPlaceCategories].orEmpty(),
+            customPlaceChips = this[Keys.customPlaceChips].orEmpty(),
             autoOpenImported = this[Keys.autoOpen] ?: d.autoOpenImported,
             mapboxAccessToken = this[Keys.mapboxToken].orEmpty(),
             mapboxStyleUri = this[Keys.mapboxStyle].orEmpty(),
             map3d = this[Keys.map3d] ?: false,
             visibleRouteIds = this[Keys.visibleRouteIds].orEmpty(),
+            lastMapLat = this[Keys.lastMapLat] ?: d.lastMapLat,
+            lastMapLon = this[Keys.lastMapLon] ?: d.lastMapLon,
+            lastMapZoom = this[Keys.lastMapZoom] ?: d.lastMapZoom,
+            lastMapBearing = this[Keys.lastMapBearing] ?: d.lastMapBearing,
+            lastMapPitch = this[Keys.lastMapPitch] ?: d.lastMapPitch,
+            activeRouteId = this[Keys.activeRouteId],
+            routeSortOrder = enumOrDefault(this[Keys.routeSortOrder], d.routeSortOrder),
         )
     }
 

@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -21,11 +22,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /**
- * Foreground service inspired by MBCompass TrackerService.
- * Keeps GPS tracking alive reliably even when the device is locked or the app is backgrounded.
+ * Rich Foreground Service delivering modern Android Live Updates / Promoted Ongoing Notifications.
+ * Displays live distance, duration (chronometer), speed, elevation, GPS accuracy, and working
+ * Pause / Resume / Open controls directly in the status bar, notification shade, and lock screen.
  */
 @AndroidEntryPoint
 class TrackerService : Service() {
@@ -37,23 +41,24 @@ class TrackerService : Service() {
     private var updateJob: Job? = null
 
     companion object {
-        const val CHANNEL_ID = "lastrack_tracking_channel"
+        const val CHANNEL_ID = "lastrack_live_tracking_v2"
         const val NOTIFICATION_ID = 2001
 
         const val ACTION_START = "LasTrack.action.START_TRACKING"
+        const val ACTION_PAUSE = "LasTrack.action.PAUSE_TRACKING"
+        const val ACTION_RESUME = "LasTrack.action.RESUME_TRACKING"
         const val ACTION_STOP = "LasTrack.action.STOP_TRACKING"
 
+        // Android 16 (API 36) Live Updates / Promoted Ongoing notification extra key
+        private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+
         fun start(context: Context) {
-            val intent = Intent(context, TrackerService::class.java).apply {
-                action = ACTION_START
-            }
+            val intent = Intent(context, TrackerService::class.java).apply { action = ACTION_START }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, TrackerService::class.java).apply {
-                action = ACTION_STOP
-            }
+            val intent = Intent(context, TrackerService::class.java).apply { action = ACTION_STOP }
             context.stopService(intent)
         }
     }
@@ -64,13 +69,28 @@ class TrackerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_PAUSE -> {
+                recordingManager.pauseRecording()
+                pushCurrentNotification()
+                return START_STICKY
+            }
+            ACTION_RESUME -> {
+                recordingManager.resumeRecording()
+                pushCurrentNotification()
+                return START_STICKY
+            }
+            ACTION_STOP -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
-        val notification = buildNotification("Recording started...", "0.0 m • 00:00")
+        val notification = buildLiveNotification(
+            isRecording = true,
+            stats = recordingManager.stats.value,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -93,30 +113,30 @@ class TrackerService : Service() {
         updateJob?.cancel()
         updateJob = serviceScope.launch {
             while (isActive) {
-                delay(1000)
+                delay(1000L)
                 val status = recordingManager.status.value
                 if (status == RecordingStatus.IDLE) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     break
                 }
-                val stats = recordingManager.stats.value
-                val distStr = if (stats.distanceMeters < 1000.0) {
-                    String.format(java.util.Locale.US, "%.0f m", stats.distanceMeters)
-                } else {
-                    String.format(java.util.Locale.US, "%.2f km", stats.distanceMeters / 1000.0)
-                }
-                val durSec = stats.durationMillis / 1000
-                val timeStr = String.format(java.util.Locale.US, "%02d:%02d", durSec / 60, durSec % 60)
-                val title = if (status == RecordingStatus.RECORDING) "Recording Track..." else "Recording Paused"
-                val content = "$distStr • $timeStr"
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                manager.notify(NOTIFICATION_ID, buildNotification(title, content))
+                pushCurrentNotification()
             }
         }
     }
 
-    private fun buildNotification(title: String, content: String): Notification {
+    private fun pushCurrentNotification() {
+        val status = recordingManager.status.value
+        if (status == RecordingStatus.IDLE) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = buildLiveNotification(
+            isRecording = status == RecordingStatus.RECORDING,
+            stats = recordingManager.stats.value,
+        )
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun buildLiveNotification(isRecording: Boolean, stats: RecordingStats): Notification {
         val tapIntent = PendingIntent.getActivity(
             this,
             0,
@@ -126,25 +146,94 @@ class TrackerService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val toggleActionIntent = PendingIntent.getService(
+            this,
+            if (isRecording) 1 else 2,
+            Intent(this, TrackerService::class.java).apply {
+                action = if (isRecording) ACTION_PAUSE else ACTION_RESUME
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val distStr = if (stats.distanceMeters < 1000.0) {
+            String.format(Locale.US, "%.0f m", stats.distanceMeters)
+        } else {
+            String.format(Locale.US, "%.2f km", stats.distanceMeters / 1000.0)
+        }
+        val durSec = stats.durationMillis / 1000L
+        val h = durSec / 3600L
+        val m = (durSec % 3600L) / 60L
+        val s = durSec % 60L
+        val timeStr = if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+        val speedStr = String.format(Locale.US, "%.1f km/h", stats.currentSpeedKmh)
+        val avgStr = String.format(Locale.US, "%.1f km/h", stats.avgSpeedKmh)
+        val eleStr = stats.currentElevationMeters?.let { "${it.roundToInt()} m" } ?: "—"
+        val accStr = stats.accuracyMeters?.let { "±${it.roundToInt()}m" } ?: "GPS"
+
+        val title = if (isRecording) "Live Recording · $distStr" else "Paused · $distStr"
+        val summary = "$timeStr · $speedStr · $accStr"
+        val expanded = "Distance: $distStr  •  Time: $timeStr\nSpeed: $speedStr (avg $avgStr)\nElevation: $eleStr  •  GPS: $accStr  •  ${stats.pointCount} pts"
+
+        val extras = Bundle().apply {
+            putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
-            .setContentText(content)
+            .setContentText(summary)
+            .setSubText(if (isRecording) "Live Location" else "Paused")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expanded).setSummaryText("LastTrack GPS"))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(0xFF006B58.toInt())
             .setContentIntent(tapIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+            .setSilent(true)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis() - stats.durationMillis)
+            .setUsesChronometer(isRecording)
+            .setChronometerCountDown(false)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .addExtras(extras)
+            .addAction(
+                if (isRecording) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (isRecording) "Pause" else "Resume",
+                toggleActionIntent,
+            )
+            .addAction(
+                android.R.drawable.ic_menu_mylocation,
+                "Open Map",
+                tapIntent,
+            )
+
+        // Reflectively invoke Android 16 (API 36) setShortCriticalText for live status bar pill chip when available
+        runCatching {
+            val method = NotificationCompat.Builder::class.java.getMethod("setShortCriticalText", String::class.java)
+            method.invoke(builder, if (isRecording) distStr else "Paused")
+        }
+
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Track Recording",
-                NotificationManager.IMPORTANCE_LOW,
+                "Live Track Recording",
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Shows ongoing track recording progress and stats"
+                description = "Shows real-time live GPS distance, speed, duration and controls while recording"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)

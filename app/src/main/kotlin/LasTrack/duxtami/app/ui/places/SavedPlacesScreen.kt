@@ -1,15 +1,20 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 
 package LasTrack.duxtami.app.ui.places
 
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.GeoPoint
+import LasTrack.duxtami.app.core.model.ListPreviewMode
 import LasTrack.duxtami.app.core.model.PlaceCategory
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.core.parser.GeoMath
 import LasTrack.duxtami.app.theme.GroupedItemShapes
+import LasTrack.duxtami.app.ui.common.AsyncLocalThumbnail
 import LasTrack.duxtami.app.ui.common.GoogleMapsLauncher
+import LasTrack.duxtami.app.ui.common.MiniPlaceMapPreview
+import LasTrack.duxtami.app.ui.common.decodeSampledBitmap
+import LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -17,7 +22,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.location.LocationManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,19 +44,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
@@ -61,36 +65,27 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditLocationAlt
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Label
-import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.NearMe
-import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Work
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,12 +101,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -120,11 +119,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -133,7 +132,6 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,12 +146,14 @@ fun SavedPlacesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isGlassNav = LocalIsGlassNavBar.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editingPlace by remember { mutableStateOf<SavedPlace?>(null) }
-    var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) } // path to title
+    var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showActionChoiceSheet by remember { mutableStateOf(false) }
+    var showManageChipsSheet by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
     var actionPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var placeToDelete by remember { mutableStateOf<SavedPlace?>(null) }
@@ -175,7 +175,6 @@ fun SavedPlacesScreen(
         }
     }
 
-    // Auto open when a link or coordinates are shared via Android Share Sheet
     LaunchedEffect(sharedPlaceInput) {
         if (!sharedPlaceInput.isNullOrBlank()) {
             initialCoords = sharedPlaceInput
@@ -207,7 +206,7 @@ fun SavedPlacesScreen(
                             },
                         )
                     } else {
-                        Text(stringResource(R.string.nav_saved_places))
+                        Text(stringResource(R.string.nav_saved_places), fontWeight = FontWeight.SemiBold)
                     }
                 },
                 actions = {
@@ -224,6 +223,14 @@ fun SavedPlacesScreen(
                 onClick = { showActionChoiceSheet = true },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(6.dp),
+                modifier = if (isGlassNav) {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 82.dp)
+                } else {
+                    Modifier
+                },
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "Add Place")
             }
@@ -234,52 +241,73 @@ fun SavedPlacesScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // Category & Custom Label Filter Chips
+            // Text-only Category, "On Map", Custom Label Filter Chips + Edit Pencil Button at the end
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilterChip(
                     selected = state.selectedFilter == null,
                     onClick = { viewModel.setFilter(null) },
+                    shape = CircleShape,
                     label = { Text(stringResource(R.string.all_categories)) },
                 )
-                PlaceCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = state.selectedFilter == FILTER_ON_MAP,
+                    onClick = {
+                        viewModel.setFilter(if (state.selectedFilter == FILTER_ON_MAP) null else FILTER_ON_MAP)
+                    },
+                    shape = CircleShape,
+                    label = { Text("On Map") },
+                )
+                state.availableCategories.forEach { cat ->
+                    val active = state.selectedFilter == cat.name || state.selectedFilter == cat.displayName
                     FilterChip(
-                        selected = state.selectedFilter == cat.name || state.selectedFilter == cat.displayName,
-                        onClick = {
-                            val active = state.selectedFilter == cat.name || state.selectedFilter == cat.displayName
-                            viewModel.setFilter(if (active) null else cat.name)
-                        },
-                        leadingIcon = {
-                            Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
+                        selected = active,
+                        onClick = { viewModel.setFilter(if (active) null else cat.name) },
+                        shape = CircleShape,
                         label = { Text(cat.displayName) },
                     )
                 }
                 state.availableCustomLabels.forEach { customLabel ->
+                    val active = state.selectedFilter.equals(customLabel, ignoreCase = true)
                     FilterChip(
-                        selected = state.selectedFilter.equals(customLabel, ignoreCase = true),
-                        onClick = {
-                            val active = state.selectedFilter.equals(customLabel, ignoreCase = true)
-                            viewModel.setFilter(if (active) null else customLabel)
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
+                        selected = active,
+                        onClick = { viewModel.setFilter(if (active) null else customLabel) },
+                        shape = CircleShape,
                         label = { Text(customLabel) },
                     )
                 }
+                // Pencil button at the end of chips to manage / add / remove filter chips
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    IconButton(
+                        onClick = { showManageChipsSheet = true },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = "Edit filter chips",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
 
-            // Places List
+            // Places Segmented List (weight(1f) + generous bottom padding ensures smooth scrolling under Liquid Glass!)
             if (state.filteredPlaces.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .padding(32.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -309,43 +337,66 @@ fun SavedPlacesScreen(
                             text = stringResource(R.string.add_coordinates_hint),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier.widthIn(max = 380.dp),
                         )
                         Button(
                             onClick = { showActionChoiceSheet = true },
                             modifier = Modifier.padding(top = 8.dp),
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(8.dp))
                             Text(stringResource(R.string.add_place_button))
                         }
                     }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = if (isGlassNav) 168.dp else 96.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    items(state.filteredPlaces, key = { it.id }) { place ->
-                        SavedPlaceCard(
-                            place = place,
-                            currentLocation = state.currentLocation,
-                            onOpenOnMap = { onOpenOnMap(place.latitude, place.longitude, place.name) },
-                            onOpenGoogleMaps = {
-                                GoogleMapsLauncher.openCoordinates(context, place.latitude, place.longitude, place.name)
-                            },
-                            onOpenActions = { actionPlace = place },
-                            onViewImage = { path -> viewingPhoto = path to place.name },
-                        )
+                    itemsIndexed(state.filteredPlaces, key = { _, it -> it.id }) { idx, place ->
+                        Surface(
+                            shape = GroupedItemShapes.forIndex(idx, state.filteredPlaces.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SavedPlaceRow(
+                                place = place,
+                                previewMode = state.previewMode,
+                                currentLocation = state.currentLocation,
+                                onOpenOnMap = { onOpenOnMap(place.latitude, place.longitude, place.name) },
+                                onOpenActions = { actionPlace = place },
+                                onViewImage = { path -> viewingPhoto = path to place.name },
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // --- Choice Sheet: Add Current Location vs Add Custom Place / Link ---
+    // --- Manage Filter Chips Sheet ---
+    if (showManageChipsSheet) {
+        ManageChipsBottomSheet(
+            hiddenCategories = state.hiddenCategories,
+            customChips = state.availableCustomLabels,
+            previewMode = state.previewMode,
+            onToggleCategory = viewModel::toggleCategoryHidden,
+            onAddCustomChip = viewModel::addCustomLabel,
+            onRemoveCustomChip = viewModel::removeCustomLabel,
+            onChangePreviewMode = viewModel::setPreviewMode,
+            onDismiss = { showManageChipsSheet = false },
+        )
+    }
+
+    // --- Add Choice Sheet ---
     if (showActionChoiceSheet) {
         ModalBottomSheet(
             onDismissRequest = { showActionChoiceSheet = false },
@@ -356,19 +407,18 @@ fun SavedPlacesScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = "Add to Places",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 6.dp),
                 )
 
-                // 1. Add Current Location Action
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = GroupedItemShapes.Top,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
@@ -389,18 +439,17 @@ fun SavedPlacesScreen(
                         },
                 ) {
                     ListItem(
-                        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = {
                             Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         },
                         headlineContent = { Text("Add Current Location", fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text("Instantly save your current GPS location with category & note") },
+                        supportingContent = { Text("Save current GPS spot with icon, photo & note") },
                     )
                 }
 
-                // 2. Add Custom Place / Link Action
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = GroupedItemShapes.Bottom,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -412,19 +461,19 @@ fun SavedPlacesScreen(
                         },
                 ) {
                     ListItem(
-                        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = {
                             Icon(Icons.Filled.EditLocationAlt, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         },
-                        headlineContent = { Text("Add Coordinates / Google Maps Link", fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text("Paste Google Maps URL, DMS, or lat/lon coordinates") },
+                        headlineContent = { Text("Add Coordinates / Maps Link", fontWeight = FontWeight.Bold) },
+                        supportingContent = { Text("Paste Google Maps URL, DMS, or lat/lon") },
                     )
                 }
             }
         }
     }
 
-    // --- Add Place Form Dialog ---
+    // --- Add Place Sheet ---
     if (showAddDialog) {
         PlaceFormBottomSheet(
             title = stringResource(R.string.add_saved_place_title),
@@ -436,6 +485,7 @@ fun SavedPlacesScreen(
             initialDesc = "",
             initialImageUri = null,
             initialIconKey = null,
+            availableCategories = state.availableCategories,
             availableCustomLabels = state.availableCustomLabels,
             onDismiss = {
                 showAddDialog = false
@@ -470,7 +520,7 @@ fun SavedPlacesScreen(
         )
     }
 
-    // --- Edit Place Form Dialog ---
+    // --- Edit Place Sheet (Organized Segmented Design!) ---
     editingPlace?.let { place ->
         PlaceFormBottomSheet(
             title = "Edit Place",
@@ -483,11 +533,10 @@ fun SavedPlacesScreen(
             initialImageUri = place.imagePath,
             initialIconKey = place.iconKey,
             initialIconColor = place.iconColor,
+            availableCategories = state.availableCategories,
             availableCustomLabels = state.availableCustomLabels,
             onDismiss = { editingPlace = null },
-            onRequestLocation = { onLocationReady ->
-                fetchAndSetCurrentLocation(context, onLocationReady)
-            },
+            onRequestLocation = { onLocationReady -> fetchAndSetCurrentLocation(context, onLocationReady) },
             onAddCustomLabel = viewModel::addCustomLabel,
             onSubmit = { name, coords, category, customLabel, desc, imgUri, removeImg, iconKey, iconColor ->
                 scope.launch {
@@ -514,14 +563,20 @@ fun SavedPlacesScreen(
         )
     }
 
-    // --- Action Sheet on Long Press / More (Show on Map, Edit, Copy, Share, Delete) ---
+    // --- Long Press / More Action Sheet ---
     actionPlace?.let { currentActionPlace ->
         val livePlace = state.places.firstOrNull { it.id == currentActionPlace.id } ?: currentActionPlace
         PlaceActionBottomSheet(
             place = livePlace,
             onDismiss = { actionPlace = null },
-            onToggleShowOnMap = { show ->
-                viewModel.setShowOnMap(livePlace.id, show)
+            onToggleShowOnMap = { show -> viewModel.setShowOnMap(livePlace.id, show) },
+            onOpenOnMap = {
+                actionPlace = null
+                onOpenOnMap(livePlace.latitude, livePlace.longitude, livePlace.name)
+            },
+            onOpenGoogleMaps = {
+                actionPlace = null
+                GoogleMapsLauncher.openCoordinates(context, livePlace.latitude, livePlace.longitude, livePlace.name)
             },
             onEdit = {
                 editingPlace = livePlace
@@ -549,7 +604,6 @@ fun SavedPlacesScreen(
         )
     }
 
-    // --- Confirm Delete Dialog ---
     placeToDelete?.let { place ->
         AlertDialog(
             onDismissRequest = { placeToDelete = null },
@@ -563,25 +617,16 @@ fun SavedPlacesScreen(
                         Toast.makeText(context, "Place deleted", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text("Delete")
-                }
+                ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { placeToDelete = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { placeToDelete = null }) { Text("Cancel") }
             },
         )
     }
 
-    // --- Full Image Viewer Dialog ---
     viewingPhoto?.let { (imagePath, title) ->
-        PhotoViewerDialog(
-            imagePath = imagePath,
-            title = title,
-            onDismiss = { viewingPhoto = null },
-        )
+        PhotoViewerDialog(imagePath = imagePath, title = title, onDismiss = { viewingPhoto = null })
     }
 }
 
@@ -601,283 +646,281 @@ private fun fetchAndSetCurrentLocation(context: Context, onLocation: (Double, Do
     }
 }
 
+/**
+ * Clean segmented Place row:
+ * - Left thumbnail: Custom Photo (if added) OR Mini Map View centered on the place
+ * - Clean middle column: Title, Category · Distance, optional note
+ * - NO coordinates and NO eye button anywhere on the card!
+ */
 @Composable
-fun categoryIcon(category: PlaceCategory): ImageVector = when (category) {
-    PlaceCategory.PARKING -> Icons.Filled.DirectionsBike
-    PlaceCategory.FAVORITE -> Icons.Filled.Star
-    PlaceCategory.WORK -> Icons.Filled.Work
-    PlaceCategory.HOME -> Icons.Filled.Home
-    PlaceCategory.SCENIC -> Icons.Filled.Park
-    PlaceCategory.FOOD -> Icons.Filled.Restaurant
-    PlaceCategory.FUEL -> Icons.Filled.LocalGasStation
-    PlaceCategory.CAMPING -> Icons.Filled.Park
-    PlaceCategory.CUSTOM -> Icons.Filled.Place
-}
-
-@Composable
-fun SavedPlaceCard(
+fun SavedPlaceRow(
     place: SavedPlace,
+    previewMode: ListPreviewMode,
     currentLocation: GeoPoint?,
     onOpenOnMap: () -> Unit,
-    onOpenGoogleMaps: () -> Unit,
     onOpenActions: () -> Unit,
     onViewImage: (path: String) -> Unit,
 ) {
-    val context = LocalContext.current
-    val coordsText = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
-
     val distanceMeters = remember(place.latitude, place.longitude, currentLocation) {
         currentLocation?.let { cur ->
             GeoMath.haversineMeters(cur.latitude, cur.longitude, place.latitude, place.longitude)
         }
     }
+    val pinColor = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+    val hasPhoto = !place.imagePath.isNullOrBlank()
+    val showPhoto = hasPhoto && previewMode == ListPreviewMode.CUSTOM_IMAGE
 
-    ElevatedCard(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onOpenOnMap,
                 onLongClick = onOpenActions,
-            ),
+            )
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Header: Category Icon + Title + Date + Live Distance Badge
+        // Left-side Thumbnail: Custom photo OR Mini Map View
+        if (showPhoto) {
+            AsyncLocalThumbnail(
+                imagePath = place.imagePath!!,
+                contentDescription = place.name,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onViewImage(place.imagePath!!) },
+            )
+        } else {
+            MiniPlaceMapPreview(
+                latitude = place.latitude,
+                longitude = place.longitude,
+                pinColor = pinColor,
+                modifier = Modifier.size(72.dp),
+            )
+        }
+
+        // Right content: strictly clean (no coordinates, no eye icon!)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = place.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            val metaParts = buildList {
+                add(place.displayCategory)
+                distanceMeters?.let { d ->
+                    val distFormatted = if (d < 1000) "${d.roundToInt()} m" else String.format(Locale.US, "%.1f km", d / 1000.0)
+                    add(distFormatted)
+                }
+            }
+            Text(
+                text = metaParts.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            place.description?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onOpenActions,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "Place options",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Sheet triggered by the edit pencil icon at the end of the Places chips bar.
+ * Lets users hide/restore default chips, add/remove custom chips, and switch left-side preview mode.
+ */
+@Composable
+private fun ManageChipsBottomSheet(
+    hiddenCategories: Set<String>,
+    customChips: List<String>,
+    previewMode: ListPreviewMode,
+    onToggleCategory: (PlaceCategory) -> Unit,
+    onAddCustomChip: (String) -> Unit,
+    onRemoveCustomChip: (String) -> Unit,
+    onChangePreviewMode: (ListPreviewMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newChipInput by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Customize Chips & View",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+
+            // Segmented Preview Mode Selector
+            Surface(
+                shape = GroupedItemShapes.Single,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Place Thumbnail Style", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    ) {
+                        ListPreviewMode.entries.forEachIndexed { idx, mode ->
+                            val shapes = if (idx == 0) {
+                                ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            } else {
+                                ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            }
+                            ToggleButton(
+                                checked = previewMode == mode,
+                                onCheckedChange = { onChangePreviewMode(mode) },
+                                shapes = shapes,
+                                colors = ToggleButtonDefaults.toggleButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(if (mode == ListPreviewMode.CUSTOM_IMAGE) "Photo / Map" else "Mini Map", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Add New Custom Chip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                OutlinedTextField(
+                    value = newChipInput,
+                    onValueChange = { newChipInput = it },
+                    placeholder = { Text("New chip (e.g. Gym, Spot)") },
+                    singleLine = true,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                PlaceIcons.resolve(place.iconKey, place.category),
-                                contentDescription = null,
-                                tint = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp),
-                            )
+                )
+                Button(
+                    onClick = {
+                        val trimmed = newChipInput.trim()
+                        if (trimmed.isNotBlank()) {
+                            onAddCustomChip(trimmed)
+                            newChipInput = ""
                         }
-                    }
-                    Column {
-                        Text(
-                            text = place.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${place.displayCategory} · ${SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(place.createdAt))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    },
+                    enabled = newChipInput.isNotBlank(),
+                ) {
+                    Text("Add")
                 }
+            }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (!place.showOnMap) {
+            if (customChips.isNotEmpty()) {
+                Text("Your Custom Chips", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    customChips.forEachIndexed { idx, chip ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ) {
-                            Icon(
-                                Icons.Filled.VisibilityOff,
-                                contentDescription = "Hidden from map",
-                                modifier = Modifier
-                                    .padding(horizontal = 7.dp, vertical = 5.dp)
-                                    .size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    // Live meter / kilometer distance badge
-                    if (distanceMeters != null) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = GroupedItemShapes.forIndex(idx, customChips.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    Icons.Filled.NearMe,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                val distFormatted = if (distanceMeters < 1000) {
-                                    "${distanceMeters.roundToInt()} m"
-                                } else {
-                                    String.format(Locale.US, "%.1f km", distanceMeters / 1000.0)
+                                Text(chip, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                IconButton(onClick = { onRemoveCustomChip(chip) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remove $chip", tint = MaterialTheme.colorScheme.error)
                                 }
-                                Text(
-                                    text = distFormatted,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
                             }
                         }
-                    }
-                    IconButton(
-                        onClick = onOpenActions,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.MoreVert,
-                            contentDescription = "Place options",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
 
-            // Attached Photo thumbnail (clickable to view full screen!)
-            place.imagePath?.let { path ->
-                val bitmap = remember(path) {
-                    runCatching {
-                        val file = File(path)
-                        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-                    }.getOrNull()
-                }
-                bitmap?.let { b ->
-                    Spacer(Modifier.height(10.dp))
-                    Box(
+            Text("Default Category Chips", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                PlaceCategory.entries.forEachIndexed { idx, cat ->
+                    val visible = cat.name !in hiddenCategories
+                    Surface(
+                        shape = GroupedItemShapes.forIndex(idx, PlaceCategory.entries.size),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(150.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onViewImage(path) },
+                            .clickable { onToggleCategory(cat) },
                     ) {
-                        Image(
-                            bitmap = b.asImageBitmap(),
-                            contentDescription = "Place Photo (Tap to view full screen)",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(8.dp)
-                                .size(32.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Filled.ZoomIn,
-                                    contentDescription = "View photo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            Text(cat.displayName, style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = visible,
+                                onCheckedChange = { onToggleCategory(cat) },
+                                thumbContent = {
+                                    Icon(
+                                        if (visible) Icons.Filled.Check else Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    )
+                                },
+                            )
                         }
                     }
-                }
-            }
-
-            // Coordinates Row with Copy button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    Icons.Filled.NearMe,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = coordsText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                IconButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsText))
-                        Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.size(24.dp),
-                ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(14.dp))
-                }
-            }
-
-            // Description / Note if available
-            val desc = place.description
-            if (!desc.isNullOrBlank()) {
-                Text(
-                    text = desc,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Action Buttons: View on Map, Google Maps (Edit and Delete moved to long-press sheet)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = onOpenOnMap,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(stringResource(R.string.view_on_map), style = MaterialTheme.typography.labelMedium)
-                }
-
-                OutlinedButton(
-                    onClick = onOpenGoogleMaps,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(stringResource(R.string.google_maps_short), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
     }
 }
 
-/**
- * Clean Material 3 Expressive bottom sheet displayed when user long-presses or taps options on a saved place card.
- * Includes the per-place "Show on Map" toggle alongside Edit, Copy Coordinates, Share, and Delete.
- */
 @Composable
 fun PlaceActionBottomSheet(
     place: SavedPlace,
     onDismiss: () -> Unit,
     onToggleShowOnMap: (Boolean) -> Unit,
+    onOpenOnMap: () -> Unit,
+    onOpenGoogleMaps: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCopyCoordinates: () -> Unit,
@@ -892,39 +935,27 @@ fun PlaceActionBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Hero Place Summary Card
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(50.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                PlaceIcons.resolve(place.iconKey, place.category),
-                                contentDescription = null,
-                                tint = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
+                    MiniPlaceMapPreview(
+                        latitude = place.latitude,
+                        longitude = place.longitude,
+                        pinColor = place.iconColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             place.name,
                             style = MaterialTheme.typography.titleMedium,
@@ -932,32 +963,15 @@ fun PlaceActionBottomSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    place.displayCategory,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
-                            Text(
-                                String.format(Locale.US, "%.4f, %.4f", place.latitude, place.longitude),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            place.displayCategory,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
 
-            // Show on Map Expressive Toggle Card
             Surface(
                 shape = GroupedItemShapes.Single,
                 color = if (place.showOnMap) {
@@ -980,13 +994,7 @@ fun PlaceActionBottomSheet(
                     },
                     headlineContent = { Text("Show on Map", fontWeight = FontWeight.SemiBold) },
                     supportingContent = {
-                        Text(
-                            if (place.showOnMap) {
-                                "Visible on the main map with your custom icon"
-                            } else {
-                                "Hidden from the main map"
-                            }
-                        )
+                        Text(if (place.showOnMap) "Visible on the map with your icon" else "Hidden from the map")
                     },
                     trailingContent = {
                         Switch(
@@ -994,7 +1002,7 @@ fun PlaceActionBottomSheet(
                             onCheckedChange = onToggleShowOnMap,
                             thumbContent = {
                                 Icon(
-                                    imageVector = if (place.showOnMap) Icons.Filled.Check else Icons.Filled.Close,
+                                    if (place.showOnMap) Icons.Filled.Check else Icons.Filled.Close,
                                     contentDescription = null,
                                     modifier = Modifier.size(SwitchDefaults.IconSize),
                                 )
@@ -1004,80 +1012,76 @@ fun PlaceActionBottomSheet(
                 )
             }
 
-            // Grouped Actions (Edit, Copy Coordinates, Share, Delete)
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Surface(
                     shape = GroupedItemShapes.Top,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onEdit()
-                        },
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenOnMap() },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text("Open on Map", fontWeight = FontWeight.SemiBold) },
+                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                    )
+                }
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().clickable { onEdit() },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text("Edit Place", fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text("Modify name, coordinates, category, icon, or note") },
                         trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
-
                 Surface(
                     shape = GroupedItemShapes.Middle,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onCopyCoordinates()
-                        },
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenGoogleMaps() },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                        headlineContent = { Text("Navigate in Google Maps", fontWeight = FontWeight.SemiBold) },
+                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                    )
+                }
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onCopyCoordinates() },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Copy Coordinates", fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text(String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)) },
                         trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
-
                 Surface(
                     shape = GroupedItemShapes.Middle,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onShare()
-                        },
+                    modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onShare() },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                         headlineContent = { Text("Share Location", fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text("Share coordinates & Google Maps link to other apps") },
                         trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
-
                 Surface(
                     shape = GroupedItemShapes.Bottom,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onDelete()
-                        },
+                    modifier = Modifier.fillMaxWidth().clickable { onDelete() },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         headlineContent = { Text("Delete Place", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) },
-                        supportingContent = { Text("Remove this place permanently from saved list") },
                     )
                 }
             }
@@ -1085,20 +1089,14 @@ fun PlaceActionBottomSheet(
     }
 }
 
-/**
- * Dialog to view an attached place image full-screen with high clarity.
- */
 @Composable
 fun PhotoViewerDialog(
     imagePath: String,
     title: String,
     onDismiss: () -> Unit,
 ) {
-    val bitmap = remember(imagePath) {
-        runCatching {
-            val file = File(imagePath)
-            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-        }.getOrNull()
+    val bitmap by produceState<Bitmap?>(initialValue = null, imagePath) {
+        value = decodeSampledBitmap(imagePath, reqSizePx = 1280)
     }
 
     Dialog(
@@ -1108,10 +1106,9 @@ fun PhotoViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f)),
+                .background(Color.Black.copy(alpha = 0.94f)),
             contentAlignment = Alignment.Center,
         ) {
-            // Header with title and close button
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1134,24 +1131,24 @@ fun PhotoViewerDialog(
                 }
             }
 
-            if (bitmap != null) {
+            val bmp = bitmap
+            if (bmp != null) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = bmp.asImageBitmap(),
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 80.dp),
                 )
-            } else {
-                Text("Image could not be loaded", color = Color.White)
             }
         }
     }
 }
 
 /**
- * Universal Place Form Sheet (Used for both Adding new place and Editing existing place).
+ * Clean, organized, segmented Place Form Bottom Sheet (Add / Edit Place).
+ * Groups controls into 3 clean segmented tabs: Details | Category | Style & Photo
  */
 @Composable
 fun PlaceFormBottomSheet(
@@ -1165,6 +1162,7 @@ fun PlaceFormBottomSheet(
     initialImageUri: String? = null,
     initialIconKey: String? = null,
     initialIconColor: Int? = null,
+    availableCategories: List<PlaceCategory> = PlaceCategory.entries,
     availableCustomLabels: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onRequestLocation: ((latitude: Double, longitude: Double) -> Unit) -> Unit,
@@ -1184,6 +1182,7 @@ fun PlaceFormBottomSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var activeSection by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf(initialName.orEmpty()) }
     var coordinatesInput by remember { mutableStateOf(initialCoords.orEmpty()) }
     var selectedCategory by remember { mutableStateOf(initialCategory) }
@@ -1195,8 +1194,6 @@ fun PlaceFormBottomSheet(
     var selectedImageUri by remember { mutableStateOf(initialImageUri) }
     var removeExistingImage by remember { mutableStateOf(false) }
     var isResolvingUrl by remember { mutableStateOf(false) }
-
-    // Dialog state for creating a new custom label
     var showCreateLabelDialog by remember { mutableStateOf(false) }
     var newLabelInput by remember { mutableStateOf("") }
 
@@ -1207,7 +1204,6 @@ fun PlaceFormBottomSheet(
         }
     }
 
-    // Resolve URL asynchronously if needed
     LaunchedEffect(initialCoords) {
         if (!initialCoords.isNullOrBlank()) {
             isResolvingUrl = true
@@ -1231,9 +1227,8 @@ fun PlaceFormBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 36.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
@@ -1242,237 +1237,289 @@ fun PlaceFormBottomSheet(
                 fontWeight = FontWeight.Bold,
             )
 
-            // Quick Action: Fill Current GPS Location
-            FilledTonalButton(
-                onClick = {
-                    onRequestLocation { lat, lon ->
-                        coordinatesInput = "$lat, $lon"
-                        if (name.isBlank()) {
-                            name = "Current Location (${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date())})"
-                        }
-                    }
-                },
+            // Segmented Section Selector
+            val sections = listOf("Details", "Category", "Style & Photo")
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
-                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Use Current GPS Location")
+                sections.forEachIndexed { idx, label ->
+                    val shapes = when (idx) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        sections.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    }
+                    ToggleButton(
+                        checked = activeSection == idx,
+                        onCheckedChange = { activeSection = idx },
+                        shapes = shapes,
+                        colors = ToggleButtonDefaults.toggleButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
 
-            // Place Name (Custom Name)
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.place_name_label)) },
-                placeholder = { Text("e.g. Connaught Place, Hotel, My Bike") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (activeSection) {
+                    0 -> {
+                        Surface(
+                            shape = GroupedItemShapes.Top,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = name,
+                                    onValueChange = { name = it },
+                                    label = { Text(stringResource(R.string.place_name_label)) },
+                                    placeholder = { Text("e.g. Connaught Place, My Bike") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = coordinatesInput,
+                                    onValueChange = { coordinatesInput = it },
+                                    label = {
+                                        Text(if (isResolvingUrl) "Resolving link…" else stringResource(R.string.coordinates_or_link_label))
+                                    },
+                                    placeholder = { Text("28.6139, 77.2090 or Maps URL") },
+                                    trailingIcon = {
+                                        IconButton(onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                                            if (!clip.isNullOrBlank()) {
+                                                coordinatesInput = clip
+                                                scope.launch {
+                                                    val parsed = CoordinateParser.resolveAndParse(clip)
+                                                    if (parsed != null) {
+                                                        coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
+                                                        if (name.isBlank() && !parsed.suggestedName.isNullOrBlank()) {
+                                                            name = parsed.suggestedName.orEmpty()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }) {
+                                            Icon(Icons.Filled.ContentPaste, contentDescription = "Paste")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        onRequestLocation { lat, lon ->
+                                            coordinatesInput = "$lat, $lon"
+                                            if (name.isBlank()) {
+                                                name = "Current Location (${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date())})"
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(8.dp))
+                                    Text("Use Current GPS Location")
+                                }
+                            }
+                        }
 
-            // Coordinates input with Paste button
-            OutlinedTextField(
-                value = coordinatesInput,
-                onValueChange = { coordinatesInput = it },
-                label = {
-                    Text(
-                        if (isResolvingUrl) "Resolving Google Maps link…" else stringResource(R.string.coordinates_or_link_label)
-                    )
-                },
-                placeholder = { Text("28.6139, 77.2090 or Google Maps URL") },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                            if (!clip.isNullOrBlank()) {
-                                coordinatesInput = clip
-                                scope.launch {
-                                    val parsed = CoordinateParser.resolveAndParse(clip)
-                                    if (parsed != null) {
-                                        coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
-                                        if (name.isBlank() && !parsed.suggestedName.isNullOrBlank()) {
-                                            name = parsed.suggestedName.orEmpty()
+                        Surface(
+                            shape = GroupedItemShapes.Bottom,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedTextField(
+                                value = description,
+                                onValueChange = { description = it },
+                                label = { Text(stringResource(R.string.description_reminder_label)) },
+                                placeholder = { Text("e.g. Parked near pillar B4, floor 2") },
+                                minLines = 3,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                            )
+                        }
+                    }
+
+                    1 -> {
+                        Surface(
+                            shape = GroupedItemShapes.Single,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("Choose Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    TextButton(onClick = { showCreateLabelDialog = true }) {
+                                        Text("+ New Label")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    availableCategories.forEach { cat ->
+                                        FilterChip(
+                                            selected = !isCustomSelected && selectedCategory == cat,
+                                            onClick = {
+                                                selectedCategory = cat
+                                                isCustomSelected = false
+                                                customLabelInput = ""
+                                            },
+                                            shape = CircleShape,
+                                            label = { Text(cat.displayName) },
+                                        )
+                                    }
+                                    availableCustomLabels.forEach { customLbl ->
+                                        FilterChip(
+                                            selected = isCustomSelected && customLabelInput.equals(customLbl, ignoreCase = true),
+                                            onClick = {
+                                                selectedCategory = PlaceCategory.CUSTOM
+                                                isCustomSelected = true
+                                                customLabelInput = customLbl
+                                            },
+                                            shape = CircleShape,
+                                            label = { Text(customLbl) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Surface(
+                            shape = GroupedItemShapes.Top,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("Map Icon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    PlaceIcons.allIcons.forEach { item ->
+                                        val isSelected = selectedIconKey == item.key
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clickable { selectedIconKey = if (isSelected) null else item.key },
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    item.icon,
+                                                    contentDescription = item.label,
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                                Text("Icon Color", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    val colors = listOf<Int?>(null, 0xFF1565C0.toInt(), 0xFFD81B60.toInt(), 0xFF7E57C2.toInt(), 0xFF00897B.toInt(), 0xFFEF6C00.toInt(), 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFFFFC107.toInt())
+                                    colors.forEach { colorValue ->
+                                        Surface(
+                                            onClick = { selectedIconColor = colorValue },
+                                            shape = CircleShape,
+                                            color = colorValue?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = if (selectedIconColor == colorValue) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (colorValue == null) Text("Auto", style = MaterialTheme.typography.labelSmall)
+                                                else if (selectedIconColor == colorValue) Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }) {
-                            Icon(Icons.Filled.ContentPaste, contentDescription = "Paste")
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
 
-            // Category & Custom Label Selector
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Category & Label",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onClick = { showCreateLabelDialog = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("+ New Label")
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Standard categories
-                PlaceCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = !isCustomSelected && selectedCategory == cat,
-                        onClick = {
-                            selectedCategory = cat
-                            isCustomSelected = false
-                            customLabelInput = ""
-                        },
-                        leadingIcon = {
-                            Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(cat.displayName) },
-                    )
-                }
-
-                // Custom labels created by user
-                availableCustomLabels.forEach { customLbl ->
-                    FilterChip(
-                        selected = isCustomSelected && customLabelInput.equals(customLbl, ignoreCase = true),
-                        onClick = {
-                            selectedCategory = PlaceCategory.CUSTOM
-                            isCustomSelected = true
-                            customLabelInput = customLbl
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(customLbl) },
-                    )
-                }
-            }
-
-            // Modern Material 3 Expressive Icon Selector
-            Text(
-                text = "Map Icon Style (Material 3)",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PlaceIcons.allIcons.forEach { item ->
-                    val isSelected = selectedIconKey == item.key
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clickable { selectedIconKey = if (isSelected) null else item.key },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                item.icon,
-                                contentDescription = item.label,
-                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
+                        Surface(
+                            shape = GroupedItemShapes.Bottom,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(stringResource(R.string.photo_attachment_label), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (selectedImageUri != null && !removeExistingImage) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Filled.Photo, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Text(stringResource(R.string.photo_attached), style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        Row {
+                                            TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Change") }
+                                            IconButton(onClick = { selectedImageUri = null; removeExistingImage = true }) {
+                                                Icon(Icons.Filled.Clear, contentDescription = "Remove photo")
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { imagePicker.launch("image/*") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                                        Spacer(Modifier.size(8.dp))
+                                        Text(stringResource(R.string.import_photo_button))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            Text("Map icon color", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val colors = listOf<Int?>(null, 0xFF1565C0.toInt(), 0xFFD81B60.toInt(), 0xFF7E57C2.toInt(), 0xFF00897B.toInt(), 0xFFEF6C00.toInt(), 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFFFFC107.toInt())
-                colors.forEach { colorValue ->
-                    Surface(
-                        onClick = { selectedIconColor = colorValue },
-                        shape = CircleShape,
-                        color = colorValue?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = if (selectedIconColor == colorValue) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (colorValue == null) Text("Auto", style = MaterialTheme.typography.labelSmall)
-                            else if (selectedIconColor == colorValue) Icon(Icons.Filled.Check, contentDescription = "Selected color", tint = Color.White)
-                        }
-                    }
-                }
-            }
-
-            // Description / Note
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text(stringResource(R.string.description_reminder_label)) },
-                placeholder = { Text("e.g. Parked near pillar B4, floor 2") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            // Image import attachment
-            Text(
-                text = stringResource(R.string.photo_attachment_label),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (selectedImageUri != null && !removeExistingImage) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Filled.Photo, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text(stringResource(R.string.photo_attached), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Row {
-                        TextButton(onClick = { imagePicker.launch("image/*") }) {
-                            Text("Change")
-                        }
-                        IconButton(onClick = {
-                            selectedImageUri = null
-                            removeExistingImage = true
-                        }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Remove photo")
-                        }
-                    }
-                }
-            } else {
-                OutlinedButton(
-                    onClick = { imagePicker.launch("image/*") },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.import_photo_button))
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // Submit Button
             Button(
                 onClick = {
                     val finalCustomLabel = if (isCustomSelected) customLabelInput.trim().ifEmpty { null } else null
@@ -1496,22 +1543,19 @@ fun PlaceFormBottomSheet(
         }
     }
 
-    // Modal prompt to create new custom label
     if (showCreateLabelDialog) {
         AlertDialog(
             onDismissRequest = { showCreateLabelDialog = false },
             title = { Text("Create Custom Label") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter a unique label for organizing your places (e.g. Gym, Viewpoint, Secret Spot):")
-                    OutlinedTextField(
-                        value = newLabelInput,
-                        onValueChange = { newLabelInput = it },
-                        label = { Text("Label Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                OutlinedTextField(
+                    value = newLabelInput,
+                    onValueChange = { newLabelInput = it },
+                    label = { Text("Label Name") },
+                    placeholder = { Text("e.g. Gym, Viewpoint") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
             confirmButton = {
                 Button(
@@ -1527,14 +1571,10 @@ fun PlaceFormBottomSheet(
                         }
                     },
                     enabled = newLabelInput.isNotBlank(),
-                ) {
-                    Text("Add Label")
-                }
+                ) { Text("Add Label") }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateLabelDialog = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showCreateLabelDialog = false }) { Text("Cancel") }
             },
         )
     }

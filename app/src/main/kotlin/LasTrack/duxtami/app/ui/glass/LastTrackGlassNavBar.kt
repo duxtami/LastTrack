@@ -66,8 +66,8 @@ data class GlassNavItem(
  * Builds LastTrack's monochrome liquid glass configuration matched to the active surface theme.
  */
 @Composable
-fun rememberLastTrackGlassConfig(): GlassEffectConfig {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+fun rememberLastTrackGlassConfig(forceDarkBackdrop: Boolean? = null): GlassEffectConfig {
+    val isDark = forceDarkBackdrop ?: (MaterialTheme.colorScheme.surface.luminance() < 0.5f)
     return remember(isDark) {
         if (isDark) {
             GlassEffectConfig(
@@ -78,13 +78,13 @@ fun rememberLastTrackGlassConfig(): GlassEffectConfig {
                 lensAmount = 0.62f,
                 chromaticAberration = true,
                 depthEffect = true,
-                surfaceTintColor = Color(0xFF4A4A4E),
+                surfaceTintColor = Color(0xFF1F2227),
                 highlightColor = Color.White,
                 highlightOpacity = 0.55f,
                 style = GlassStyle.LIQUID,
                 puckColor = Color.White,
-                puckOpacity = 0.16f,
-                surfaceOpacity = 0.42f,
+                puckOpacity = 0.20f,
+                surfaceOpacity = 0.52f,
                 navBarEnabled = true
             )
         } else {
@@ -96,13 +96,13 @@ fun rememberLastTrackGlassConfig(): GlassEffectConfig {
                 lensAmount = 0.55f,
                 chromaticAberration = true,
                 depthEffect = true,
-                surfaceTintColor = Color(0xFFFAFAFA),
+                surfaceTintColor = Color(0xFFFDFDFD),
                 highlightColor = Color.White,
-                highlightOpacity = 0.65f,
+                highlightOpacity = 0.70f,
                 style = GlassStyle.LIQUID,
-                puckColor = Color(0xFF161616),
-                puckOpacity = 0.09f,
-                surfaceOpacity = 0.52f,
+                puckColor = Color(0xFF141414),
+                puckOpacity = 0.12f,
+                surfaceOpacity = 0.62f,
                 navBarEnabled = true
             )
         }
@@ -112,10 +112,8 @@ fun rememberLastTrackGlassConfig(): GlassEffectConfig {
 /**
  * Floating Liquid Glass bottom navigation tabs for LastTrack.
  *
- * Uses [FloatingTabBarInlineBehavior.Never] so the pill remains full-size while scrolling,
- * samples the screen content behind it via [LocalAppBackdrop] on Android 12+ (with AGSL lens
- * refraction on Android 13+), and falls back gracefully to a monochrome floating pill on
- * Android 9–11 or low-RAM devices.
+ * Automatically inverts text and icon contrast when [forceDarkBackdrop] reports that the map
+ * surface underneath is bright white vs dark night/satellite.
  */
 @Composable
 fun LastTrackGlassNavBar(
@@ -123,6 +121,7 @@ fun LastTrackGlassNavBar(
     selectedIndex: Int,
     onItemSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    forceDarkBackdrop: Boolean? = null,
     glassConfig: GlassEffectConfig = LocalGlassEffectConfig.current
 ) {
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -130,12 +129,22 @@ fun LastTrackGlassNavBar(
 
     val backgroundColor = if (useGlass) {
         Color.Transparent
+    } else if (forceDarkBackdrop != null) {
+        if (forceDarkBackdrop) Color(0xD91A1C20) else Color(0xE8F8F9FA)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
-    val selectedContentColor = MaterialTheme.colorScheme.onSurface
-    val unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val selectedContentColor = when (forceDarkBackdrop) {
+        true -> Color(0xFFFFFFFF)
+        false -> Color(0xFF121417)
+        null -> MaterialTheme.colorScheme.onSurface
+    }
+    val unselectedContentColor = when (forceDarkBackdrop) {
+        true -> Color(0xCCFFFFFF)
+        false -> Color(0xB8121417)
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     val scrollConnection = rememberFloatingTabBarScrollConnection(
         initialIsInline = false,

@@ -4,6 +4,9 @@ import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.RouteGeometry
+import LasTrack.duxtami.app.core.model.RouteLineStyle
+import LasTrack.duxtami.app.core.parser.GeoMath
+import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
@@ -35,13 +38,16 @@ import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.get
-import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
-import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
-import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.extension.style.layers.addLayer
+import com.mapbox.maps.extension.style.layers.addLayerAt
+import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
+import com.mapbox.maps.extension.style.layers.generated.rasterLayer
 import com.mapbox.maps.extension.style.sources.addSource
+import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
+import com.mapbox.maps.extension.style.sources.generated.rasterSource
 import com.mapbox.maps.extension.style.terrain.generated.removeTerrain
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
+import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.plugin.animation.MapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.annotation.annotations
@@ -61,6 +67,8 @@ import org.osmdroid.util.BoundingBox
 class MapboxController(private val view: MapView) {
     val center: Point get() = view.mapboxMap.cameraState.center
     val zoom: Double get() = view.mapboxMap.cameraState.zoom
+    val bearing: Double get() = view.mapboxMap.cameraState.bearing
+    val pitch: Double get() = view.mapboxMap.cameraState.pitch
 
     fun move(latitude: Double, longitude: Double, zoom: Double = 17.0) {
         view.mapboxMap.easeTo(
@@ -95,6 +103,7 @@ class MapboxController(private val view: MapView) {
 private class MapboxLayers(view: MapView) {
     val pinnedRoutes = view.annotations.createPolylineAnnotationManager()
     val routes = view.annotations.createPolylineAnnotationManager()
+    val arrows = view.annotations.createPointAnnotationManager()
     val recording = view.annotations.createPolylineAnnotationManager()
     val places = view.annotations.createPointAnnotationManager()
     val markers = view.annotations.createPointAnnotationManager()
@@ -103,20 +112,57 @@ private class MapboxLayers(view: MapView) {
 
     init {
         places.iconAllowOverlap = false
+        arrows.iconAllowOverlap = true
+        arrows.iconIgnorePlacement = true
         markers.iconAllowOverlap = true
         markers.iconIgnorePlacement = true
         places.addClickListener { annotation -> actions[annotation.id]?.invoke(); true }
     }
 }
 
+private const val SATELLITE_FALLBACK_STYLE_JSON = """
+{
+  "version": 8,
+  "name": "Satellite Fallback",
+  "sources": {
+    "esri-sat": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    },
+    "esri-labels": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    },
+    "esri-roads": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    }
+  },
+  "layers": [
+    {"id": "esri-sat-layer", "type": "raster", "source": "esri-sat"},
+    {"id": "esri-roads-layer", "type": "raster", "source": "esri-roads"},
+    {"id": "esri-labels-layer", "type": "raster", "source": "esri-labels"}
+  ]
+}
+"""
+
 @Composable
 fun MapboxLiveMap(
     modifier: Modifier,
     basemapId: String?,
+    initialCamera: MapCameraState,
+    autoFitRouteId: String?,
     geometry: RouteGeometry?,
     pinnedRoutes: List<RouteGeometry>,
     recordedPoints: List<GeoPoint>,
     recordedSegmentStarts: List<Int>,
+    recordedAccuracies: FloatArray? = null,
     currentLocation: GeoPoint?,
     parkedBike: ParkedBikeReminder?,
     nearbyPois: List<MapPoi>,
@@ -124,6 +170,8 @@ fun MapboxLiveMap(
     selectedPlace: SelectedMapPlace?,
     preferences: AppPreferences,
     onCreated: (MapboxController) -> Unit,
+    onCameraChanged: (lat: Double, lon: Double, zoom: Double, bearing: Double, pitch: Double) -> Unit,
+    onAutoFitConsumed: (String) -> Unit,
     onViewportChanged: (BoundingBox, Double) -> Unit,
     onPoiClicked: (MapPoi) -> Unit,
     onSavedPlaceClicked: (SavedPlace) -> Unit,
@@ -132,23 +180,39 @@ fun MapboxLiveMap(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val viewportCallback by rememberUpdatedState(onViewportChanged)
+    val cameraCallback by rememberUpdatedState(onCameraChanged)
+    val autoFitConsumedCallback by rememberUpdatedState(onAutoFitConsumed)
     val clickCallback by rememberUpdatedState(onMapClicked)
     val poiCallback by rememberUpdatedState(onPoiClicked)
     val savedCallback by rememberUpdatedState(onSavedPlaceClicked)
     val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }
 
-    val startBmp = remember(context) { MapMarkerArt.createStartMarker(context) }
-    val endBmp = remember(context) { MapMarkerArt.createEndMarker(context) }
-    val parkingBmp = remember(context) { MapMarkerArt.createParkingMarker(context) }
+    val startBmp = remember(context, preferences.startMarkerStyle) {
+        MapMarkerArt.createStartMarker(context, preferences.startMarkerStyle)
+    }
+    val endBmp = remember(context, preferences.endMarkerStyle) {
+        MapMarkerArt.createEndMarker(context, preferences.endMarkerStyle)
+    }
+    val parkingBmp = remember(context, preferences.parkingMarkerStyle) {
+        MapMarkerArt.createParkingMarker(context, preferences.parkingMarkerStyle)
+    }
     val pinBmp = remember(context) { MapMarkerArt.createSelectedPin(context) }
-    val waypointBmp = remember(context) { MapMarkerArt.createWaypointMarker(context) }
+    val waypointBmp = remember(context, preferences.waypointMarkerStyle) {
+        MapMarkerArt.createWaypointMarker(context, preferences.waypointMarkerStyle)
+    }
     val recHeadBmp = remember(context) { MapMarkerArt.createRecordingHead(context) }
 
     val mapView = remember(token) {
         MapboxOptions.accessToken = token
         MapView(context).apply {
-            mapboxMap.setCamera(CameraOptions.Builder().center(Point.fromLngLat(78.9629, 20.5937)).zoom(5.0).build())
-            // Explicitly enable smooth native gestures so pinch, pan, rotate & tilt work reliably in both 2D and 3D
+            mapboxMap.setCamera(
+                CameraOptions.Builder()
+                    .center(Point.fromLngLat(initialCamera.longitude, initialCamera.latitude))
+                    .zoom(initialCamera.zoom.coerceIn(2.0, 21.0))
+                    .bearing(initialCamera.bearing)
+                    .pitch(if (preferences.map3d) initialCamera.pitch.coerceAtLeast(45.0) else initialCamera.pitch)
+                    .build()
+            )
             gestures.updateSettings {
                 scrollEnabled = true
                 pinchToZoomEnabled = true
@@ -166,17 +230,36 @@ fun MapboxLiveMap(
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<String?>(null) }
+    var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
+    var satelliteFallbackApplied by remember(mapView) { mutableStateOf(false) }
 
     DisposableEffect(mapView, lifecycleOwner) {
         onCreated(controller)
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         val idleSubscription = mapView.mapboxMap.subscribeMapIdle {
+            val state = mapView.mapboxMap.cameraState
+            cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
             val (box, zoom) = controller.viewport()
             viewportCallback(box, zoom)
         }
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
-            loadingError = "Mapbox: ${event.message}"
+            val msg = event.message
+            // Automatically recover from HTTP 429 rate-limit errors on Mapbox Satellite tiles
+            // by seamlessly switching to keyless high-res Esri Satellite Imagery + labels!
+            val isRateLimited = msg.contains("429") || msg.contains("rate limit", ignoreCase = true)
+            if (isRateLimited && basemapId == "mapbox_satellite" && !satelliteFallbackApplied) {
+                satelliteFallbackApplied = true
+                loadingError = null
+                mapView.mapboxMap.loadStyle(SATELLITE_FALLBACK_STYLE_JSON) {
+                    if (layers == null) layers = MapboxLayers(mapView)
+                    styleRevision += 1
+                }
+            } else if (!isRateLimited) {
+                loadingError = "Mapbox: $msg"
+            } else {
+                loadingError = null
+            }
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -188,6 +271,8 @@ fun MapboxLiveMap(
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStart()
         onDispose {
+            val state = mapView.mapboxMap.cameraState
+            cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
             idleSubscription.cancel()
             errorSubscription.cancel()
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -196,33 +281,55 @@ fun MapboxLiveMap(
         }
     }
 
-    // Load Mapbox style cleanly WITHOUT bundling heavy 3D layers inside the initial style load
-    // so Satellite, Dark, Outdoors, Standard, and Studio styles all render reliably.
+    // Load Mapbox style only when style key actually changes (prevents redundant bursts & 429s)
     LaunchedEffect(mapView, basemapId, preferences.mapboxStyleUri) {
-        loadingError = null
         val styleUri = when (basemapId) {
             "mapbox_dark" -> Style.DARK
             "mapbox_outdoors" -> Style.OUTDOORS
-            "mapbox_satellite" -> Style.SATELLITE_STREETS
+            "mapbox_satellite" -> Style.SATELLITE
             "mapbox_studio" -> preferences.mapboxStyleUri.ifBlank { Style.STANDARD }
             else -> Style.STANDARD
         }
+        val styleKey = "$basemapId|$styleUri"
+        if (lastLoadedStyleKey == styleKey) return@LaunchedEffect
+        lastLoadedStyleKey = styleKey
+        satelliteFallbackApplied = false
+        loadingError = null
+
         mapView.mapboxMap.loadStyle(styleUri) { style ->
             if (layers == null) layers = MapboxLayers(mapView)
-            apply3dIfNeeded(style, basemapId, preferences.map3d)
+            // Avoid attaching extra DEM tiles onto satellite unless user explicitly enabled 3D
+            if (preferences.map3d && basemapId != "mapbox_satellite") {
+                apply3dIfNeeded(style, basemapId, true)
+            }
+            if (basemapId == "mapbox_satellite") {
+                // Add lightweight open transportation + boundary labels over Mapbox Satellite
+                // so we avoid double-charging Mapbox vector streets tiles (major cause of 429s!)
+                runCatching {
+                    if (!style.styleSourceExists("lasttrack-sat-labels")) {
+                        style.addSource(rasterSource("lasttrack-sat-labels") {
+                            tiles(listOf("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"))
+                            tileSize(256)
+                        })
+                        style.addLayer(rasterLayer("lasttrack-sat-labels-layer", "lasttrack-sat-labels") {})
+                    }
+                }
+            }
             styleRevision += 1
             loadingError = null
         }
     }
 
-    // Toggle 3D pitch & terrain smoothly without reloading the entire map style!
-    LaunchedEffect(mapView, preferences.map3d, styleRevision, basemapId) {
+    // Toggle 3D pitch & terrain smoothly without reloading style
+    LaunchedEffect(mapView, preferences.map3d) {
         mapView.mapboxMap.easeTo(
             CameraOptions.Builder().pitch(if (preferences.map3d) 48.0 else 0.0).build(),
-            MapAnimationOptions.mapAnimationOptions { duration(450L) },
+            MapAnimationOptions.mapAnimationOptions { duration(400L) },
         )
         mapView.mapboxMap.getStyle { style ->
-            apply3dIfNeeded(style, basemapId, preferences.map3d)
+            if (!satelliteFallbackApplied) {
+                apply3dIfNeeded(style, basemapId, preferences.map3d)
+            }
         }
     }
 
@@ -231,6 +338,7 @@ fun MapboxLiveMap(
         mapView.scalebar.enabled = preferences.showScale
     }
 
+    // Pinned routes
     LaunchedEffect(layers, styleRevision, pinnedRoutes, preferences.routeLineWidth) {
         val manager = layers?.pinnedRoutes ?: return@LaunchedEffect
         manager.deleteAll()
@@ -249,27 +357,84 @@ fun MapboxLiveMap(
         }
     }
 
-    LaunchedEffect(layers, styleRevision, geometry, preferences.routeLineWidth, preferences.routeLineStyle) {
-        val manager = layers?.routes ?: return@LaunchedEffect
-        manager.deleteAll()
-        geometry?.segments.orEmpty().forEach { segment ->
-            val points = segment.points().map { Point.fromLngLat(it.longitude, it.latitude) }.toList()
-            if (points.size >= 2) manager.create(PolylineAnnotationOptions().withPoints(points).withLineColor("#1E88E5").withLineWidth(preferences.routeLineWidth.dp.toDouble()))
+    // Active route with RouteColorizer modes & Arrows!
+    LaunchedEffect(
+        layers, styleRevision, geometry,
+        preferences.routeLineWidth, preferences.routeLineStyle,
+        preferences.routeColorMode, preferences.routeLineColor,
+    ) {
+        val overlays = layers ?: return@LaunchedEffect
+        overlays.routes.deleteAll()
+        overlays.arrows.deleteAll()
+        val geom = geometry ?: return@LaunchedEffect
+
+        val runs = RouteColorizer.colorize(geom, preferences.routeColorMode, preferences.routeLineColor)
+        runs.forEach { run ->
+            val pts = run.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+            if (pts.size >= 2) {
+                overlays.routes.create(
+                    PolylineAnnotationOptions()
+                        .withPoints(pts)
+                        .withLineColor(String.format("#%06X", 0xFFFFFF and run.argb))
+                        .withLineWidth(preferences.routeLineWidth.dp.toDouble()),
+                )
+            }
+        }
+
+        if (preferences.routeLineStyle == RouteLineStyle.ARROWS) {
+            val density = context.resources.displayMetrics.density.toDouble()
+            val arrowBmp = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
+            val allPts = geom.segments.flatMap { it.points().toList() }
+            if (allPts.size >= 2) {
+                val totalDist = allPts.zipWithNext().sumOf { (a, b) ->
+                    GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                }
+                val spacing = (totalDist / 18.0).coerceIn(60.0, 2000.0)
+                var acc = spacing * 0.5
+                for (i in 0 until allPts.size - 1) {
+                    val a = allPts[i]
+                    val b = allPts[i + 1]
+                    val d = GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                    acc += d
+                    if (acc >= spacing && d >= 1.0) {
+                        val bearing = GeoMath.bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
+                        overlays.arrows.create(
+                            PointAnnotationOptions()
+                                .withPoint(Point.fromLngLat((a.longitude + b.longitude) * 0.5, (a.latitude + b.latitude) * 0.5))
+                                .withIconImage(arrowBmp)
+                                .withIconRotate(bearing)
+                                .withIconSize(1.0 / density),
+                        )
+                        acc = 0.0
+                    }
+                }
+            }
         }
     }
-    LaunchedEffect(mapView, geometry, preferences.autoFitRoute) {
-        if (preferences.autoFitRoute) controller.fit(geometry)
+
+    // Auto-fit ONLY ONCE when a new route is explicitly opened (never hijacks camera on tab switch!)
+    LaunchedEffect(mapView, geometry, autoFitRouteId, preferences.autoFitRoute) {
+        if (autoFitRouteId != null && geometry != null) {
+            if (preferences.autoFitRoute) controller.fit(geometry)
+            autoFitConsumedCallback(autoFitRouteId)
+        }
     }
+
     LaunchedEffect(layers, styleRevision, recordedPoints, recordedSegmentStarts) {
         val manager = layers?.recording ?: return@LaunchedEffect
         manager.deleteAll()
         (recordedSegmentStarts + recordedPoints.size).zipWithNext().forEach { (start, end) ->
             if (start >= 0 && end <= recordedPoints.size && end - start >= 2) {
-                manager.create(PolylineAnnotationOptions().withPoints(recordedPoints.subList(start, end)
-                    .map { Point.fromLngLat(it.longitude, it.latitude) }).withLineColor("#FF1744").withLineWidth(5.0))
+                manager.create(
+                    PolylineAnnotationOptions()
+                        .withPoints(recordedPoints.subList(start, end).map { Point.fromLngLat(it.longitude, it.latitude) })
+                        .withLineColor("#FF1744")
+                        .withLineWidth(5.0),
+                )
             }
         }
     }
+
     LaunchedEffect(layers, styleRevision, nearbyPois, savedPlaces, preferences.showMapPlaces, basemapId) {
         val overlays = layers ?: return@LaunchedEffect
         overlays.places.deleteAll()
@@ -277,22 +442,30 @@ fun MapboxLiveMap(
         val density = context.resources.displayMetrics.density.toDouble()
         val dark = basemapId == "mapbox_dark" || basemapId == "mapbox_satellite"
         if (preferences.showMapPlaces) nearbyPois.forEach { poi ->
-            val annotation = overlays.places.create(PointAnnotationOptions()
-                .withPoint(Point.fromLngLat(poi.longitude, poi.latitude))
-                .withIconImage(createPoiBadgeBitmap(context, poi.name, poi.group, dark)).withIconSize(1.0 / density))
+            val annotation = overlays.places.create(
+                PointAnnotationOptions()
+                    .withPoint(Point.fromLngLat(poi.longitude, poi.latitude))
+                    .withIconImage(createPoiBadgeBitmap(context, poi.name, poi.group, dark))
+                    .withIconSize(1.0 / density),
+            )
             overlays.actions[annotation.id] = { poiCallback(poi) }
         }
         savedPlaces.forEach { place ->
-            val annotation = overlays.places.create(PointAnnotationOptions()
-                .withPoint(Point.fromLngLat(place.longitude, place.latitude))
-                .withIconImage(createSavedPlaceBadgeBitmap(context, place, PlaceIcons.resolve(place.iconKey, place.category), dark))
-                .withIconSize(1.0 / density))
+            val annotation = overlays.places.create(
+                PointAnnotationOptions()
+                    .withPoint(Point.fromLngLat(place.longitude, place.latitude))
+                    .withIconImage(createSavedPlaceBadgeBitmap(context, place, PlaceIcons.resolve(place.iconKey, place.category), dark))
+                    .withIconSize(1.0 / density),
+            )
             overlays.actions[annotation.id] = { savedCallback(place) }
         }
     }
+
     LaunchedEffect(
         layers, styleRevision, currentLocation, selectedPlace, parkedBike,
-        geometry, pinnedRoutes, recordedPoints, preferences.showStartEndMarkers, preferences.showWaypoints,
+        geometry, pinnedRoutes, recordedPoints,
+        preferences.showStartEndMarkers, preferences.showWaypoints,
+        startBmp, endBmp, parkingBmp, waypointBmp,
     ) {
         val overlays = layers ?: return@LaunchedEffect
         val circleManager = overlays.locations
@@ -312,7 +485,6 @@ fun MapboxLiveMap(
             )
         }
 
-        // Start & End markers for active route + pinned routes
         if (preferences.showStartEndMarkers) {
             (listOfNotNull(geometry) + pinnedRoutes).forEach { route ->
                 route.segments.firstOrNull { it.size > 0 }?.get(0)?.let {
@@ -334,7 +506,6 @@ fun MapboxLiveMap(
             }
         }
 
-        // Start marker & current head for LIVE RECORDING
         if (recordedPoints.isNotEmpty()) {
             val recStart = recordedPoints.first()
             markerManager.create(
@@ -383,14 +554,20 @@ fun MapboxLiveMap(
             )
         }
     }
+
     LaunchedEffect(preferences.showMapPlaces, mapView) {
         val (box, zoom) = controller.viewport()
         viewportCallback(box, zoom)
     }
+
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
         loadingError?.let { message ->
-            Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp), color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 100.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.medium,
+            ) {
                 Text(message, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -405,18 +582,17 @@ private fun apply3dIfNeeded(style: Style, basemapId: String?, enabled: Boolean) 
         runCatching { if (style.styleLayerExists(buildingsLayerId)) style.removeStyleLayer(buildingsLayerId) }
         return
     }
-    // Lightweight terrain exaggeration only — never crash or block satellite/custom styles
-    runCatching {
-        if (!style.styleSourceExists(demSourceId)) {
-            style.addSource(rasterDemSource(demSourceId) {
-                url("mapbox://mapbox.mapbox-terrain-dem-v1")
-                tileSize(514)
-            })
+    if (basemapId != "mapbox_satellite") {
+        runCatching {
+            if (!style.styleSourceExists(demSourceId)) {
+                style.addSource(rasterDemSource(demSourceId) {
+                    url("mapbox://mapbox.mapbox-terrain-dem-v1")
+                    tileSize(514)
+                })
+            }
+            style.setTerrain(terrain(demSourceId) { exaggeration(1.0) })
         }
-        style.setTerrain(terrain(demSourceId) { exaggeration(1.0) })
     }
-    // Only add 3D building extrusions on styles that carry a composite building source layer
-    // (Style.STANDARD has built-in 3D buildings; skipping on satellite avoids severe GPU lag)
     if (basemapId == "mapbox_dark" || basemapId == "mapbox_outdoors") {
         runCatching {
             if (!style.styleLayerExists(buildingsLayerId) && style.styleSourceExists("composite")) {

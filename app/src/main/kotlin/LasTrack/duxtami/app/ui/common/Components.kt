@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -125,6 +126,11 @@ fun RouteListItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isShownOnMap: Boolean = false,
+    previewMode: LasTrack.duxtami.app.core.model.ListPreviewMode = LasTrack.duxtami.app.core.model.ListPreviewMode.MINI_MAP,
+    geometry: LasTrack.duxtami.app.core.model.RouteGeometry? = null,
+    customImagePath: String? = null,
+    routeColorMode: LasTrack.duxtami.app.core.model.RouteColorMode = LasTrack.duxtami.app.core.model.RouteColorMode.SOLID,
+    routeLineColor: Int = LasTrack.duxtami.app.core.model.DEFAULT_ROUTE_COLOR,
     onLongClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
@@ -142,7 +148,34 @@ fun RouteListItem(
     ListItem(
         modifier = clickModifier,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        leadingContent = { FormatBadge(route.format, isRecorded = isRecorded) },
+        leadingContent = {
+            val thumbModifier = Modifier.size(60.dp)
+            when {
+                previewMode == LasTrack.duxtami.app.core.model.ListPreviewMode.CUSTOM_IMAGE && !customImagePath.isNullOrBlank() -> {
+                    AsyncLocalThumbnail(
+                        imagePath = customImagePath,
+                        contentDescription = route.name,
+                        modifier = thumbModifier.clip(RoundedCornerShape(14.dp)),
+                    )
+                }
+                geometry != null -> {
+                    MiniRoutePreview(
+                        geometry = geometry,
+                        colorMode = routeColorMode,
+                        solidColorArgb = routeLineColor,
+                        modifier = thumbModifier,
+                    )
+                }
+                !customImagePath.isNullOrBlank() -> {
+                    AsyncLocalThumbnail(
+                        imagePath = customImagePath,
+                        contentDescription = route.name,
+                        modifier = thumbModifier.clip(RoundedCornerShape(14.dp)),
+                    )
+                }
+                else -> FormatBadge(route.format, isRecorded = isRecorded)
+            }
+        },
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(route.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -312,6 +345,7 @@ fun importErrorText(error: ImportError): String = stringResource(
 fun UiMessage.text(): String = stringResource(
     when (this) {
         UiMessage.RENAMED -> R.string.msg_renamed
+        UiMessage.REVERSED -> R.string.msg_reversed
         UiMessage.DELETED -> R.string.msg_deleted
         UiMessage.EXPORTED -> R.string.msg_exported
         UiMessage.EXPORT_FAILED -> R.string.msg_export_failed

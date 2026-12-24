@@ -3,13 +3,19 @@
 package LasTrack.duxtami.app.ui.home
 
 import LasTrack.duxtami.app.R
+import LasTrack.duxtami.app.core.model.ListPreviewMode
+import LasTrack.duxtami.app.core.model.RouteSortOrder
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.DeleteRouteDialog
 import LasTrack.duxtami.app.ui.common.EmptyState
 import LasTrack.duxtami.app.ui.common.Formatters
+import LasTrack.duxtami.app.ui.common.RouteImageStore
 import LasTrack.duxtami.app.ui.common.RouteListItem
-import androidx.compose.foundation.Image
+import LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,21 +37,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -59,63 +67,78 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
     onImportClick: () -> Unit,
     onOpenMapRecord: () -> Unit = {},
     onOpenRoute: (String) -> Unit,
-    onOpenRoutes: () -> Unit,
+    onOpenRoutes: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isGlassNav = LocalIsGlassNavBar.current
+
     val routes by viewModel.filteredRoutes.collectAsStateWithLifecycle()
     val allRoutes by viewModel.allRoutes.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val visibleRouteIds by viewModel.visibleRouteIds.collectAsStateWithLifecycle()
-    val savedCount by viewModel.savedCount.collectAsStateWithLifecycle()
-    val importedCount by viewModel.importedCount.collectAsStateWithLifecycle()
+    val prefs by viewModel.appPreferences.collectAsStateWithLifecycle()
+    val geometries by viewModel.geometries.collectAsStateWithLifecycle()
+    val imageRevision by RouteImageStore.revision.collectAsStateWithLifecycle()
 
     var actionRoute by remember { mutableStateOf<RouteSummary?>(null) }
     var deleteRoute by remember { mutableStateOf<RouteSummary?>(null) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var imagePickRouteId by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val routeId = imagePickRouteId
+        imagePickRouteId = null
+        if (uri != null && routeId != null) {
+            scope.launch {
+                val path = RouteImageStore.saveImage(context, routeId, uri.toString())
+                Toast.makeText(
+                    context,
+                    if (path != null) "Custom route image updated" else "Could not save image",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_lasttrack_logo),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape),
-                        )
-                        Text(stringResource(R.string.app_name))
-                    }
+                    Text(
+                        text = stringResource(R.string.nav_home),
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 },
                 actions = {
                     IconButton(onClick = onOpenSearch) {
@@ -134,9 +157,13 @@ fun HomeScreen(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 elevation = FloatingActionButtonDefaults.elevation(6.dp),
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = 84.dp),
+                modifier = if (isGlassNav) {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 82.dp)
+                } else {
+                    Modifier
+                },
             ) {
                 Icon(
                     Icons.Filled.UploadFile,
@@ -155,10 +182,15 @@ fun HomeScreen(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 128.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = if (isGlassNav) 168.dp else 96.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                // Pill Filter Chips for All / Saved Routes / Imported Routes
+                // Text-only pill filter chips + Sort by chip (no leading icons!)
                 item {
                     Row(
                         modifier = Modifier
@@ -168,49 +200,47 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val totalCount = allRoutes?.size ?: 0
-                        FilterChip(
-                            selected = selectedFilter == HomeRouteFilter.ALL,
-                            onClick = { viewModel.selectFilter(HomeRouteFilter.ALL) },
-                            shape = CircleShape,
-                            leadingIcon = if (selectedFilter == HomeRouteFilter.ALL) {
-                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                            } else null,
-                            label = { Text("All ($totalCount)") },
-                        )
-                        FilterChip(
-                            selected = selectedFilter == HomeRouteFilter.SAVED,
-                            onClick = { viewModel.selectFilter(HomeRouteFilter.SAVED) },
-                            shape = CircleShape,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.FiberManualRecord,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(10.dp),
-                                    tint = if (selectedFilter == HomeRouteFilter.SAVED) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                )
-                            },
-                            label = { Text("Saved routes ($savedCount)") },
-                        )
-                        FilterChip(
-                            selected = selectedFilter == HomeRouteFilter.IMPORTED,
-                            onClick = { viewModel.selectFilter(HomeRouteFilter.IMPORTED) },
-                            shape = CircleShape,
-                            leadingIcon = if (selectedFilter == HomeRouteFilter.IMPORTED) {
-                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                            } else {
-                                { Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            },
-                            label = { Text("Imported routes ($importedCount)") },
-                        )
+                        HomeRouteFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { viewModel.selectFilter(filter) },
+                                shape = CircleShape,
+                                label = { Text(filter.label, maxLines = 1) },
+                            )
+                        }
+
+                        Box {
+                            FilterChip(
+                                selected = sortOrder != RouteSortOrder.NEWEST,
+                                onClick = { showSortMenu = true },
+                                shape = CircleShape,
+                                label = { Text("Sort: ${sortOrder.label}", maxLines = 1) },
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                            ) {
+                                RouteSortOrder.entries.forEach { order ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = order.label,
+                                                fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (order == sortOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.selectSortOrder(order)
+                                            showSortMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Active pinned-on-map summary chip
+                // Active pinned-on-map summary pill
                 if (visibleRouteIds.isNotEmpty()) {
                     item {
                         Surface(
@@ -249,28 +279,6 @@ fun HomeScreen(
                     }
                 }
 
-                item {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = when (selectedFilter) {
-                                HomeRouteFilter.ALL -> stringResource(R.string.recent_routes)
-                                HomeRouteFilter.SAVED -> "Saved routes"
-                                HomeRouteFilter.IMPORTED -> "Imported routes"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (!allRoutes.isNullOrEmpty()) {
-                            TextButton(onClick = onOpenRoutes) { Text(stringResource(R.string.see_all)) }
-                        }
-                    }
-                }
-
                 val list = routes
                 when {
                     list == null -> item {
@@ -286,22 +294,29 @@ fun HomeScreen(
                     list.isEmpty() -> item {
                         EmptyState(
                             icon = Icons.Filled.Route,
-                            title = when (selectedFilter) {
-                                HomeRouteFilter.ALL -> stringResource(R.string.empty_home_title)
-                                HomeRouteFilter.SAVED -> "No saved recordings yet"
-                                HomeRouteFilter.IMPORTED -> "No imported routes yet"
-                            },
+                            title = if (allRoutes.isNullOrEmpty()) stringResource(R.string.empty_home_title) else "No matching routes",
                             description = when (selectedFilter) {
                                 HomeRouteFilter.ALL -> stringResource(R.string.empty_home_message)
-                                HomeRouteFilter.SAVED -> "Record a live GPS track on the Map tab and it will appear here."
-                                HomeRouteFilter.IMPORTED -> "Tap the import button on the bottom right to load a GPX, KML, or KMZ file."
+                                HomeRouteFilter.RECORDED -> "Record a live GPS track on the Map tab and it will appear here."
+                                HomeRouteFilter.ON_MAP -> "Long-press any route to pin it on the map."
+                                else -> "Try another filter chip or import a GPX, KML, or KMZ file."
                             },
-                            actionLabel = if (selectedFilter != HomeRouteFilter.SAVED) stringResource(R.string.import_route) else null,
-                            onAction = if (selectedFilter != HomeRouteFilter.SAVED) onImportClick else null,
+                            actionLabel = if (selectedFilter != HomeRouteFilter.RECORDED && selectedFilter != HomeRouteFilter.ON_MAP) {
+                                stringResource(R.string.import_route)
+                            } else null,
+                            onAction = if (selectedFilter != HomeRouteFilter.RECORDED && selectedFilter != HomeRouteFilter.ON_MAP) {
+                                onImportClick
+                            } else null,
                         )
                     }
                     else -> itemsIndexed(list, key = { _, it -> it.id }) { idx, route ->
                         val isOnMap = route.id in visibleRouteIds
+                        val customPath = remember(route.id, imageRevision) { RouteImageStore.getImagePath(context, route.id) }
+                        LaunchedEffect(route.id) {
+                            if (prefs.routePreviewMode == ListPreviewMode.MINI_MAP || customPath == null) {
+                                viewModel.loadGeometryIfNeeded(route.id)
+                            }
+                        }
                         Surface(
                             shape = GroupedItemShapes.forIndex(idx, list.size),
                             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -310,6 +325,11 @@ fun HomeScreen(
                             RouteListItem(
                                 route = route,
                                 isShownOnMap = isOnMap,
+                                previewMode = prefs.routePreviewMode,
+                                geometry = geometries[route.id],
+                                customImagePath = customPath,
+                                routeColorMode = prefs.routeColorMode,
+                                routeLineColor = prefs.routeLineColor,
                                 onClick = { onOpenRoute(route.id) },
                                 onLongClick = { actionRoute = route },
                             )
@@ -317,14 +337,16 @@ fun HomeScreen(
                     }
                 }
 
-                item {
-                    Spacer(Modifier.size(8.dp))
-                    Text(
-                        text = "Tip: Long-press any route to pin or hide it on the map.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                if (!routes.isNullOrEmpty()) {
+                    item {
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = "Tip: Long-press any route to pin on map, add a custom image, or flip A ↔ B.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -332,6 +354,7 @@ fun HomeScreen(
 
     actionRoute?.let { route ->
         val isOnMap = route.id in visibleRouteIds
+        val hasImage = remember(route.id, imageRevision) { RouteImageStore.getImagePath(context, route.id) != null }
         ModalBottomSheet(
             onDismissRequest = { actionRoute = null },
         ) {
@@ -357,7 +380,7 @@ fun HomeScreen(
                 Spacer(Modifier.size(6.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = GroupedItemShapes.Top,
                     color = if (isOnMap) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                     } else {
@@ -365,9 +388,7 @@ fun HomeScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            viewModel.toggleRouteOnMap(route.id)
-                        },
+                        .clickable { viewModel.toggleRouteOnMap(route.id) },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -380,7 +401,7 @@ fun HomeScreen(
                         },
                         headlineContent = { Text("Show route on map", fontWeight = FontWeight.SemiBold) },
                         supportingContent = {
-                            Text(if (isOnMap) "Always visible on map, even after restart" else "Pin this route's line on the map")
+                            Text(if (isOnMap) "Always visible on map" else "Pin this route's line on the map")
                         },
                         trailingContent = {
                             Switch(
@@ -392,7 +413,45 @@ fun HomeScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            imagePickRouteId = route.id
+                            actionRoute = null
+                            imagePicker.launch("image/*")
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(if (hasImage) "Change custom image" else "Set custom image") },
+                        supportingContent = { Text("Shown on route card instead of mini map preview") },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val id = route.id
+                            actionRoute = null
+                            viewModel.reverseRoute(id)
+                            Toast.makeText(context, "Route direction flipped (B → A)", Toast.LENGTH_SHORT).show()
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.SwapVert, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                        headlineContent = { Text("Flip Route Direction (A ↔ B)") },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -405,12 +464,12 @@ fun HomeScreen(
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.FileOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                        headlineContent = { Text("Open details") },
+                        headlineContent = { Text("Open details & directions") },
                     )
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = GroupedItemShapes.Bottom,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -433,6 +492,7 @@ fun HomeScreen(
         DeleteRouteDialog(
             routeName = route.name,
             onConfirm = {
+                RouteImageStore.deleteImage(context, route.id)
                 viewModel.deleteRoute(route.id)
                 deleteRoute = null
             },

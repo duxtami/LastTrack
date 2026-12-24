@@ -60,6 +60,33 @@ class GeoSegment(
 
     fun points(): Sequence<GeoPoint> = (0 until size).asSequence().map { get(it) }
 
+    /** Returns a copy of this segment with coordinates reversed (A→B becomes B→A). */
+    fun reversed(): GeoSegment {
+        if (size <= 1) return this
+        val revLat = DoubleArray(size) { latitudes[size - 1 - it] }
+        val revLon = DoubleArray(size) { longitudes[size - 1 - it] }
+        val revEle = elevations?.let { arr -> DoubleArray(size) { arr[size - 1 - it] } }
+        val revTime = timestamps?.let { arr ->
+            var minT = Long.MAX_VALUE
+            var maxT = Long.MIN_VALUE
+            for (t in arr) {
+                if (t != TIME_UNKNOWN) {
+                    if (t < minT) minT = t
+                    if (t > maxT) maxT = t
+                }
+            }
+            if (minT <= maxT) {
+                LongArray(size) { idx ->
+                    val orig = arr[size - 1 - idx]
+                    if (orig == TIME_UNKNOWN) TIME_UNKNOWN else minT + (maxT - orig)
+                }
+            } else {
+                LongArray(size) { TIME_UNKNOWN }
+            }
+        }
+        return GeoSegment(name, kind, revLat, revLon, revEle, revTime)
+    }
+
     companion object {
         const val TIME_UNKNOWN: Long = Long.MIN_VALUE
     }

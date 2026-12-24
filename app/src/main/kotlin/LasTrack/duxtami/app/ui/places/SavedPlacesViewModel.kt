@@ -1,8 +1,11 @@
 package LasTrack.duxtami.app.ui.places
 
+import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.GeoPoint
+import LasTrack.duxtami.app.core.model.ListPreviewMode
 import LasTrack.duxtami.app.core.model.PlaceCategory
+import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.core.model.SavedPlacesRepository
 import LasTrack.duxtami.app.ui.maps.TrackRecordingManager
@@ -14,46 +17,55 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
+
+const val FILTER_ON_MAP = "__ON_MAP__"
 
 data class SavedPlacesUiState(
     val places: List<SavedPlace> = emptyList(),
     val filteredPlaces: List<SavedPlace> = emptyList(),
     val selectedFilter: String? = null,
     val searchQuery: String = "",
+    val availableCategories: List<PlaceCategory> = PlaceCategory.entries,
+    val hiddenCategories: Set<String> = emptySet(),
     val availableCustomLabels: List<String> = emptyList(),
+    val customChips: Set<String> = emptySet(),
     val currentLocation: GeoPoint? = null,
+    val previewMode: ListPreviewMode = ListPreviewMode.CUSTOM_IMAGE,
 )
 
 @HiltViewModel
 class SavedPlacesViewModel @Inject constructor(
     private val repository: SavedPlacesRepository,
+    private val preferences: PreferencesRepository,
     private val recordingManager: TrackRecordingManager,
 ) : ViewModel() {
 
     private val selectedFilter = MutableStateFlow<String?>(null)
     private val searchQuery = MutableStateFlow("")
-    private val userCustomLabels = MutableStateFlow<Set<String>>(emptySet())
 
     val uiState: StateFlow<SavedPlacesUiState> = combine(
         repository.observeAll(),
         selectedFilter,
         searchQuery,
-        userCustomLabels,
+        preferences.preferences,
         recordingManager.currentLocation,
-    ) { allPlaces, filter, query, customSet, curLoc ->
-        val allCustomLabels = (customSet + allPlaces.mapNotNull { it.customLabel })
+    ) { allPlaces, filter, query, prefs: AppPreferences, curLoc ->
+        val hiddenCats = prefs.hiddenPlaceCategories
+        val visibleCats = PlaceCategory.entries.filter { it.name !in hiddenCats }
+        val allCustomLabels = (prefs.customPlaceChips + allPlaces.mapNotNull { it.customLabel })
+            .map { it.trim() }
             .filter { it.isNotBlank() }
-            .distinct()
+            .distinctBy { it.lowercase() }
             .sorted()
 
         val filtered = allPlaces.filter { place ->
             val matchesFilter = when {
                 filter == null -> true
+                filter == FILTER_ON_MAP -> place.showOnMap
                 place.customLabel != null && place.customLabel.equals(filter, ignoreCase = true) -> true
                 place.category.name.equals(filter, ignoreCase = true) -> true
                 place.category.displayName.equals(filter, ignoreCase = true) -> true
@@ -62,8 +74,7 @@ class SavedPlacesViewModel @Inject constructor(
             val matchesQuery = query.isBlank() ||
                 place.name.contains(query, ignoreCase = true) ||
                 (place.description?.contains(query, ignoreCase = true) == true) ||
-                (place.customLabel?.contains(query, ignoreCase = true) == true) ||
-                "${place.latitude}, ${place.longitude}".contains(query)
+                (place.customLabel?.contains(query, ignoreCase = true) == true)
             matchesFilter && matchesQuery
         }
 
@@ -72,8 +83,12 @@ class SavedPlacesViewModel @Inject constructor(
             filteredPlaces = filtered,
             selectedFilter = filter,
             searchQuery = query,
+            availableCategories = visibleCats,
+            hiddenCategories = hiddenCats,
             availableCustomLabels = allCustomLabels,
+            customChips = prefs.customPlaceChips,
             currentLocation = curLoc,
+            previewMode = prefs.placePreviewMode,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SavedPlacesUiState())
 
@@ -85,10 +100,45 @@ class SavedPlacesViewModel @Inject constructor(
         searchQuery.value = query
     }
 
+    fun setPreviewMode(mode: ListPreviewMode) {
+        viewModelScope.launch {
+            preferences.update { it.copy(placePreviewMode = mode) }
+        }
+    }
+
     fun addCustomLabel(label: String) {
         val trimmed = label.trim()
         if (trimmed.isNotBlank()) {
-            userCustomLabels.update { it + trimmed }
+            viewModelScope.launch {
+                preferences.update { it.copy(customPlaceChips = it.customPlaceChips + trimmed) }
+            }
+        }
+    }
+
+    fun removeCustomLabel(label: String) {
+        viewModelScope.launch {
+            preferences.update { prefs ->
+                prefs.copy(customPlaceChips = prefs.customPlaceChips.filterNot { it.equals(label, ignoreCase = true) }.toSet())
+            }
+            if (selectedFilter.value.equals(label, ignoreCase = true)) {
+                selectedFilter.value = null
+            }
+        }
+    }
+
+    fun toggleCategoryHidden(category: PlaceCategory) {
+        viewModelScope.launch {
+            preferences.update { prefs ->
+                val next = if (category.name in prefs.hiddenPlaceCategories) {
+                    prefs.hiddenPlaceCategories - category.name
+                } else {
+                    prefs.hiddenPlaceCategories + category.name
+                }
+                prefs.copy(hiddenPlaceCategories = next)
+            }
+            if (selectedFilter.value == category.name) {
+                selectedFilter.value = null
+            }
         }
     }
 

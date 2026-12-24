@@ -3,17 +3,27 @@
 package LasTrack.duxtami.app.ui.details
 
 import LasTrack.duxtami.app.R
+import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteSummary
+import LasTrack.duxtami.app.core.parser.RouteDirectionStep
+import LasTrack.duxtami.app.core.parser.RouteDirectionsPlan
+import LasTrack.duxtami.app.core.parser.TurnManeuver
+import LasTrack.duxtami.app.theme.GroupedItemShapes
+import LasTrack.duxtami.app.ui.common.AsyncLocalThumbnail
 import LasTrack.duxtami.app.ui.common.DeleteRouteDialog
 import LasTrack.duxtami.app.ui.common.EmptyState
-import LasTrack.duxtami.app.ui.common.FormatBadge
 import LasTrack.duxtami.app.ui.common.Formatters
 import LasTrack.duxtami.app.ui.common.GoogleMapsLauncher
+import LasTrack.duxtami.app.ui.common.MiniRoutePreview
 import LasTrack.duxtami.app.ui.common.RenameRouteDialog
+import LasTrack.duxtami.app.ui.common.RouteImageStore
 import LasTrack.duxtami.app.ui.common.UiMessage
 import LasTrack.duxtami.app.ui.common.rememberRouteFileActions
 import LasTrack.duxtami.app.ui.common.text
 import android.text.format.Formatter
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +31,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Place
@@ -40,28 +57,40 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.TurnLeft
+import androidx.compose.material.icons.filled.TurnRight
+import androidx.compose.material.icons.filled.TurnSharpLeft
+import androidx.compose.material.icons.filled.TurnSharpRight
+import androidx.compose.material.icons.filled.TurnSlightLeft
+import androidx.compose.material.icons.filled.TurnSlightRight
+import androidx.compose.material.icons.filled.UTurnLeft
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +100,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,10 +114,15 @@ import kotlinx.coroutines.launch
 fun RouteDetailsScreen(
     onBack: () -> Unit,
     onOpenOnMap: (String) -> Unit,
+    onStartDirections: (String) -> Unit = onOpenOnMap,
     viewModel: RouteDetailsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs by viewModel.appPreferences.collectAsStateWithLifecycle()
+    val geometry by viewModel.geometry.collectAsStateWithLifecycle()
+    val directionsPlan by viewModel.directionsPlan.collectAsStateWithLifecycle()
     val isShownOnMap by viewModel.isShownOnMap.collectAsStateWithLifecycle()
+    val imageRevision by RouteImageStore.revision.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val messageTexts = UiMessage.entries.associateWith { it.text() }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(messageTexts.getValue(it)) } }
@@ -95,17 +131,29 @@ fun RouteDetailsScreen(
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var showStepsSheet by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val path = RouteImageStore.saveImage(context, viewModel.routeId, uri.toString())
+                Toast.makeText(context, if (path != null) "Route image saved" else "Failed to save image", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val fileActions = rememberRouteFileActions(
         prepareShare = { viewModel.prepareShare() },
         onExportToUri = { _, uri -> viewModel.export(uri) },
     )
     val loaded = state as? DetailsUiState.Loaded
+    val customImagePath = remember(viewModel.routeId, imageRevision) { RouteImageStore.getImagePath(context, viewModel.routeId) }
 
     val handleOpenInGoogleMaps = {
         if (loaded != null) {
             scope.launch {
-                val geometry = viewModel.getRouteGeometry()
-                GoogleMapsLauncher.openRoute(context, loaded.route.name, geometry)
+                val geom = viewModel.getRouteGeometry()
+                GoogleMapsLauncher.openRoute(context, loaded.route.name, geom)
             }
         }
     }
@@ -121,8 +169,8 @@ fun RouteDetailsScreen(
                 },
                 actions = {
                     if (loaded != null) {
-                        IconButton(onClick = { handleOpenInGoogleMaps() }) {
-                            Icon(Icons.Filled.Navigation, contentDescription = stringResource(R.string.open_in_google_maps))
+                        IconButton(onClick = viewModel::flipRoute) {
+                            Icon(Icons.Filled.SwapVert, contentDescription = "Flip route A ↔ B")
                         }
                         IconButton(onClick = { renaming = true }) {
                             Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.action_rename))
@@ -145,14 +193,72 @@ fun RouteDetailsScreen(
                 )
                 is DetailsUiState.Loaded -> DetailsContent(
                     route = s.route,
+                    geometry = geometry,
+                    directionsPlan = directionsPlan,
+                    colorMode = prefs.routeColorMode,
+                    solidColor = prefs.routeLineColor,
+                    customImagePath = customImagePath,
                     isShownOnMap = isShownOnMap,
                     onToggleShowOnMap = viewModel::toggleShowOnMap,
                     onOpenOnMap = { onOpenOnMap(s.route.id) },
+                    onStartDirections = { onStartDirections(s.route.id) },
+                    onShowSteps = { showStepsSheet = true },
+                    onFlipRoute = viewModel::flipRoute,
+                    onPickCustomImage = { imagePicker.launch("image/*") },
+                    onRemoveCustomImage = { RouteImageStore.deleteImage(context, s.route.id) },
                     onOpenInGoogleMaps = handleOpenInGoogleMaps,
                     onExport = { fileActions.export(s.route) },
                     onShare = { fileActions.share(s.route) },
                     onDelete = { deleting = true },
                 )
+            }
+        }
+    }
+
+    if (showStepsSheet && directionsPlan != null) {
+        ModalBottomSheet(
+            onDismissRequest = { showStepsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Route Turn-by-Turn Steps", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "Generated 100% from your exact route line (${directionsPlan!!.steps.size} steps)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                directionsPlan!!.steps.forEachIndexed { idx, step ->
+                    Surface(
+                        shape = GroupedItemShapes.forIndex(idx, directionsPlan!!.steps.size),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(maneuverIcon(step.maneuver), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(step.instruction, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "At ${Formatters.distance(step.distanceFromStartMeters)}" +
+                                        if (step.distanceToNextMeters > 0) " · for ${Formatters.distance(step.distanceToNextMeters)}" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -167,7 +273,11 @@ fun RouteDetailsScreen(
     if (deleting && loaded != null) {
         DeleteRouteDialog(
             routeName = loaded.route.name,
-            onConfirm = { deleting = false; viewModel.delete(onDone = onBack) },
+            onConfirm = {
+                deleting = false
+                RouteImageStore.deleteImage(context, loaded.route.id)
+                viewModel.delete(onDone = onBack)
+            },
             onDismiss = { deleting = false },
         )
     }
@@ -175,12 +285,36 @@ fun RouteDetailsScreen(
 
 private data class Metric(val icon: ImageVector, val label: Int, val value: String)
 
+fun maneuverIcon(maneuver: TurnManeuver): ImageVector = when (maneuver) {
+    TurnManeuver.DEPART -> Icons.Filled.Navigation
+    TurnManeuver.STRAIGHT -> Icons.Filled.ArrowUpward
+    TurnManeuver.SLIGHT_LEFT -> Icons.Filled.TurnSlightLeft
+    TurnManeuver.TURN_LEFT -> Icons.Filled.TurnLeft
+    TurnManeuver.SHARP_LEFT -> Icons.Filled.TurnSharpLeft
+    TurnManeuver.U_TURN -> Icons.Filled.UTurnLeft
+    TurnManeuver.SHARP_RIGHT -> Icons.Filled.TurnSharpRight
+    TurnManeuver.TURN_RIGHT -> Icons.Filled.TurnRight
+    TurnManeuver.SLIGHT_RIGHT -> Icons.Filled.TurnSlightRight
+    TurnManeuver.WAYPOINT -> Icons.Filled.Place
+    TurnManeuver.ARRIVE -> Icons.Filled.Flag
+}
+
 @Composable
 private fun DetailsContent(
     route: RouteSummary,
+    geometry: RouteGeometry?,
+    directionsPlan: RouteDirectionsPlan?,
+    colorMode: LasTrack.duxtami.app.core.model.RouteColorMode,
+    solidColor: Int,
+    customImagePath: String?,
     isShownOnMap: Boolean,
     onToggleShowOnMap: () -> Unit,
     onOpenOnMap: () -> Unit,
+    onStartDirections: () -> Unit,
+    onShowSteps: () -> Unit,
+    onFlipRoute: () -> Unit,
+    onPickCustomImage: () -> Unit,
+    onRemoveCustomImage: () -> Unit,
     onOpenInGoogleMaps: () -> Unit,
     onExport: () -> Unit,
     onShare: () -> Unit,
@@ -202,23 +336,88 @@ private fun DetailsContent(
     }
 
     Column(
-        Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier
+            .widthIn(max = 720.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            FormatBadge(route.format)
-            Column {
-                Text(route.name, style = MaterialTheme.typography.titleLarge, maxLines = 2)
-                Text(
-                    stringResource(R.string.imported_on, Formatters.dateTime(route.importedAt)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        // Hero Route Mini-Map Preview Card
+        MiniRoutePreview(
+            geometry = geometry,
+            colorMode = colorMode,
+            solidColorArgb = solidColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(175.dp),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(route.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(
+                stringResource(R.string.imported_on, Formatters.dateTime(route.importedAt)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            route.description?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
 
-        route.description?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 4, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Primary Actions: Exact Route Directions + Flip A ↔ B
+        Button(
+            onClick = onStartDirections,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Start Exact Route Directions")
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FilledTonalButton(onClick = onOpenOnMap, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Open Map", maxLines = 1)
+            }
+            OutlinedButton(onClick = onFlipRoute, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Flip A ↔ B", maxLines = 1)
+            }
+        }
+
+        if (directionsPlan != null && directionsPlan.steps.isNotEmpty()) {
+            Surface(
+                onClick = onShowSteps,
+                shape = GroupedItemShapes.Single,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            "${directionsPlan.steps.size} Turn-by-Turn Steps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Strictly from your recorded route polyline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text("View", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
         }
 
         metrics.chunked(2).forEach { pair ->
@@ -236,15 +435,39 @@ private fun DetailsContent(
             )
         }
 
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.file_section), style = MaterialTheme.typography.titleMedium)
-                Text(route.fileName, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "${route.format.displayName} · ${Formatter.formatShortFileSize(context, route.fileSizeBytes)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        // Custom Route Image Card
+        Surface(
+            shape = GroupedItemShapes.Single,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Custom Route Thumbnail", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (customImagePath != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AsyncLocalThumbnail(
+                            imagePath = customImagePath,
+                            contentDescription = route.name,
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = onPickCustomImage) { Text("Change") }
+                            IconButton(onClick = onRemoveCustomImage) {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove image")
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedButton(onClick = onPickCustomImage, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Add Custom Image")
+                    }
+                }
             }
         }
 
@@ -278,21 +501,24 @@ private fun DetailsContent(
                         )
                     }
                 }
-                androidx.compose.material3.Switch(
-                    checked = isShownOnMap,
-                    onCheckedChange = { onToggleShowOnMap() },
+                Switch(checked = isShownOnMap, onCheckedChange = { onToggleShowOnMap() })
+            }
+        }
+
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.file_section), style = MaterialTheme.typography.titleMedium)
+                Text(route.fileName, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${route.format.displayName} · ${Formatter.formatShortFileSize(context, route.fileSizeBytes)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        Button(onClick = onOpenOnMap, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.open_on_map))
-        }
-
-        FilledTonalButton(onClick = onOpenInGoogleMaps, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(20.dp))
+        OutlinedButton(onClick = onOpenInGoogleMaps, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text(stringResource(R.string.open_in_google_maps))
         }
@@ -314,7 +540,7 @@ private fun DetailsContent(
             Spacer(Modifier.size(8.dp))
             Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
         }
-        Spacer(Modifier.size(8.dp))
+        Spacer(Modifier.size(12.dp))
     }
 }
 

@@ -90,6 +90,7 @@ fun RoutesScreen(
     val messageTexts = UiMessage.entries.associateWith { it.text() }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(messageTexts.getValue(it)) } }
 
+    val isGlassNav = LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar.current
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_routes)) }) },
@@ -99,6 +100,11 @@ fun RoutesScreen(
                 onClick = onImportClick,
                 icon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
                 text = { Text(stringResource(R.string.import_route)) },
+                modifier = if (isGlassNav) {
+                    Modifier.padding(bottom = 82.dp)
+                } else {
+                    Modifier
+                },
             )
         },
     ) { padding ->

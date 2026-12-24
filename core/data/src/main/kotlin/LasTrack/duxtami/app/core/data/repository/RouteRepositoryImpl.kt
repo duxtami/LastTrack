@@ -94,6 +94,35 @@ class RouteRepositoryImpl @Inject constructor(
         withContext(io) { if (dao.rename(id, name) == 0) throw RouteNotFoundException(id) }
     }
 
+    override suspend fun reverseRoute(id: String): RouteSummary = withContext(io) {
+        val entity = dao.get(id) ?: throw RouteNotFoundException(id)
+        val geometry = readGeometry(entity)
+        val reversedSegments = geometry.segments.reversed().map { it.reversed() }
+        val reversedWaypoints = geometry.waypoints.reversed()
+        val coordinates = File(entity.coordinatesPath)
+        coordinates.outputStream().buffered(64 * 1024).use {
+            RouteBinaryCodec.write(it, reversedSegments, reversedWaypoints)
+        }
+        val stats = LasTrack.duxtami.app.core.parser.RouteStatsCalculator.calculate(
+            reversedSegments,
+            reversedWaypoints.size,
+        )
+        val updated = entity.copy(
+            distanceMeters = stats.distanceMeters,
+            durationMillis = stats.durationMillis,
+            elevationGainMeters = stats.elevationGainMeters,
+            elevationLossMeters = stats.elevationLossMeters,
+            maxElevationMeters = stats.maxElevationMeters,
+            minElevationMeters = stats.minElevationMeters,
+            averageSpeedMps = stats.averageSpeedMetersPerSecond,
+            pointCount = stats.pointCount,
+            segmentCount = stats.segmentCount,
+            waypointCount = stats.waypointCount,
+        )
+        dao.insert(updated)
+        updated.toSummary()
+    }
+
     override suspend fun deleteRoute(id: String) = withContext(io) {
         dao.delete(id)
         storage.deleteRoute(id)

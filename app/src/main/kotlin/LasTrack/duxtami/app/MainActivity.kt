@@ -5,6 +5,7 @@ import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.navigation.LasTrackApp
 import LasTrack.duxtami.app.theme.LastTrackTheme
 import LasTrack.duxtami.app.theme.isDarkTheme
+import LasTrack.duxtami.app.ui.maps.MapSessionState
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -30,10 +31,15 @@ import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 @HiltViewModel
-class MainViewModel @Inject constructor(preferences: PreferencesRepository) : ViewModel() {
+class MainViewModel @Inject constructor(
+    preferences: PreferencesRepository,
+    mapSessionState: MapSessionState,
+) : ViewModel() {
     /** Null until the first DataStore read completes, so the first frame never flashes the wrong theme. */
     val preferences: StateFlow<AppPreferences?> = preferences.preferences
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val mapBottomDark: StateFlow<Boolean?> = mapSessionState.isMapBottomDark
 
     private val _sharedPlaceInput = MutableStateFlow<String?>(null)
     val sharedPlaceInput: StateFlow<String?> = _sharedPlaceInput
@@ -139,6 +145,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Root() {
         val prefs by mainViewModel.preferences.collectAsStateWithLifecycle()
+        val mapBottomDark by mainViewModel.mapBottomDark.collectAsStateWithLifecycle()
         val sharedPlace by mainViewModel.sharedPlaceInput.collectAsStateWithLifecycle()
         val sharedFile by mainViewModel.sharedFileUri.collectAsStateWithLifecycle()
         val p = prefs ?: return
@@ -157,6 +164,7 @@ class MainActivity : ComponentActivity() {
         LastTrackTheme(p.themeMode, p.dynamicColor, p.amoled) {
             LasTrackApp(
                 navBarStyle = p.navBarStyle,
+                mapBottomDark = mapBottomDark,
                 sharedPlaceInput = sharedPlace,
                 onConsumeSharedPlace = { mainViewModel.setSharedPlaceInput(null) },
                 sharedFileUri = sharedFile,

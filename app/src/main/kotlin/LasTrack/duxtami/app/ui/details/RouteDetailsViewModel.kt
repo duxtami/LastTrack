@@ -1,10 +1,13 @@
 package LasTrack.duxtami.app.ui.details
 
+import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.ShareRequest
+import LasTrack.duxtami.app.core.parser.RouteDirectionsEngine
+import LasTrack.duxtami.app.core.parser.RouteDirectionsPlan
 import LasTrack.duxtami.app.ui.common.RouteActions
 import LasTrack.duxtami.app.ui.common.UiMessage
 import androidx.lifecycle.SavedStateHandle
@@ -12,8 +15,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -39,12 +44,33 @@ class RouteDetailsViewModel @Inject constructor(
         .map { if (it == null) DetailsUiState.NotFound else DetailsUiState.Loaded(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsUiState.Loading)
 
+    val appPreferences: StateFlow<AppPreferences> = preferences.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppPreferences())
+
     val isShownOnMap: StateFlow<Boolean> = preferences.preferences
         .map { routeId in it.visibleRouteIds }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    private val _geometry = MutableStateFlow<RouteGeometry?>(null)
+    val geometry: StateFlow<RouteGeometry?> = _geometry.asStateFlow()
+
+    private val _directionsPlan = MutableStateFlow<RouteDirectionsPlan?>(null)
+    val directionsPlan: StateFlow<RouteDirectionsPlan?> = _directionsPlan.asStateFlow()
+
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    init {
+        refreshGeometry()
+    }
+
+    private fun refreshGeometry() {
+        viewModelScope.launch {
+            val geom = runCatching { repository.getRoutePoints(routeId) }.getOrNull()
+            _geometry.value = geom
+            _directionsPlan.value = geom?.let { RouteDirectionsEngine.buildPlan(it) }
+        }
+    }
 
     fun toggleShowOnMap() = viewModelScope.launch {
         preferences.update { prefs ->
@@ -58,11 +84,24 @@ class RouteDetailsViewModel @Inject constructor(
     }
 
     fun rename(name: String) = viewModelScope.launch { _messages.send(actions.rename(routeId, name)) }
+
+    fun flipRoute() = viewModelScope.launch {
+        val result = actions.reverse(routeId)
+        _messages.send(result)
+        if (result == UiMessage.REVERSED) {
+            refreshGeometry()
+        }
+    }
+
     fun export(uri: String) = viewModelScope.launch { _messages.send(actions.export(routeId, uri)) }
 
-    /** Deletes the route; [onDone] runs afterwards so the screen can navigate back. */
     fun delete(onDone: () -> Unit) = viewModelScope.launch {
-        preferences.update { it.copy(visibleRouteIds = it.visibleRouteIds - routeId) }
+        preferences.update {
+            it.copy(
+                visibleRouteIds = it.visibleRouteIds - routeId,
+                activeRouteId = if (it.activeRouteId == routeId) null else it.activeRouteId,
+            )
+        }
         val result = actions.delete(routeId)
         if (result == UiMessage.DELETED) onDone() else _messages.send(result)
     }
@@ -70,5 +109,5 @@ class RouteDetailsViewModel @Inject constructor(
     suspend fun prepareShare(): ShareRequest? =
         actions.prepareShare(routeId).also { if (it == null) _messages.send(UiMessage.SHARE_FAILED) }
 
-    suspend fun getRouteGeometry(): RouteGeometry? = repository.getRoutePoints(routeId)
+    suspend fun getRouteGeometry(): RouteGeometry? = _geometry.value ?: repository.getRoutePoints(routeId)
 }

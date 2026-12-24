@@ -236,6 +236,7 @@ object MapTileSources {
                 "osm_topo" -> OsmTopo
                 "osm_cyclosm" -> OsmCyclo
                 "osm_hot" -> OsmHot
+                "osm_satellite", "osm_satellite_hybrid" -> ArcGisWorldImagery
                 else -> OsmStandard
             }
             MapProviderId.MAPBOX -> OsmStandard
@@ -256,6 +257,10 @@ object MapTileSources {
                 "arcgis_dark" -> listOf(ArcGisDarkGrayReference)
                 else -> emptyList()
             }
+            MapProviderId.OPEN_STREET_MAP -> when (basemapId) {
+                "osm_satellite_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
+                else -> emptyList()
+            }
             else -> emptyList()
         }
     }
@@ -263,6 +268,18 @@ object MapTileSources {
     fun isDarkFilterRequired(provider: MapProviderId, basemapId: String?): Boolean {
         return (provider == MapProviderId.GOOGLE_MAPS && basemapId == "google_dark") ||
             (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark")
+    }
+
+    fun isDarkBasemap(provider: MapProviderId, basemapId: String?): Boolean {
+        return basemapId == "google_dark" ||
+            basemapId == "google_hybrid" ||
+            basemapId == "osm_dark" ||
+            basemapId == "osm_satellite" ||
+            basemapId == "osm_satellite_hybrid" ||
+            basemapId == "arcgis_dark" ||
+            basemapId == "arcgis_hybrid" ||
+            basemapId == "mapbox_dark" ||
+            basemapId == "mapbox_satellite"
     }
 
     /**

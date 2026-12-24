@@ -3,24 +3,33 @@
 package LasTrack.duxtami.app.ui.settings
 
 import LasTrack.duxtami.app.R
-import LasTrack.duxtami.app.core.model.DEFAULT_BASEMAP_ID
+import LasTrack.duxtami.app.core.model.EndMarkerStyle
+import LasTrack.duxtami.app.core.model.ListPreviewMode
 import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.NavBarStyle
+import LasTrack.duxtami.app.core.model.ParkingMarkerStyle
+import LasTrack.duxtami.app.core.model.RouteColorMode
 import LasTrack.duxtami.app.core.model.RouteLineStyle
 import LasTrack.duxtami.app.core.model.RouteLineWidth
+import LasTrack.duxtami.app.core.model.StartMarkerStyle
 import LasTrack.duxtami.app.core.model.ThemeMode
+import LasTrack.duxtami.app.core.model.WaypointMarkerStyle
+import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.ChoiceDialog
+import LasTrack.duxtami.app.ui.maps.MapMarkerArt
+import LasTrack.duxtami.app.ui.maps.MapboxSetupDialog
 import LasTrack.duxtami.app.ui.maps.providerName
 import LasTrack.duxtami.app.ui.maps.providerRequirement
-import LasTrack.duxtami.app.ui.maps.MapboxSetupDialog
 import LasTrack.duxtami.app.ui.settings.backup.BackupRestoreScreen
 import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,10 +58,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Launch
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
@@ -62,6 +71,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Straighten
@@ -92,8 +102,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -106,7 +118,25 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-private enum class SettingsDialog { PROVIDER, BASEMAP, PRIVACY, LICENSES }
+private sealed interface SettingsDialog {
+    data object Provider : SettingsDialog
+    data class ProviderBasemap(val provider: MapProviderId) : SettingsDialog
+    data object RouteColorModeDialog : SettingsDialog
+    data object Privacy : SettingsDialog
+    data object Licenses : SettingsDialog
+}
+
+private val RouteSolidColors = listOf(
+    0xFF1E88E5.toInt(),
+    0xFF00A859.toInt(),
+    0xFFE53935.toInt(),
+    0xFFFB8C00.toInt(),
+    0xFF8E24AA.toInt(),
+    0xFF00ACC1.toInt(),
+    0xFFD81B60.toInt(),
+    0xFF3949AB.toInt(),
+    0xFFFDD835.toInt(),
+)
 
 @Composable
 fun SettingsScreen(
@@ -120,7 +150,7 @@ fun SettingsScreen(
     var showBackupRestore by remember { mutableStateOf(false) }
 
     val versionName = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.1.0"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.2.0"
     }
 
     if (showBackupRestore) {
@@ -148,7 +178,7 @@ fun SettingsScreen(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.nav_settings)) },
-                subtitle = { Text("Personalize theme, maps & route experience") },
+                subtitle = { Text("Personalize theme, maps, colors & marker icons") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
@@ -170,14 +200,13 @@ fun SettingsScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .padding(bottom = 40.dp),
+                    .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 // =============================================================
                 // 1. Appearance & Expressive Theme
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_appearance)) {
-                    // Connected Expressive ButtonGroup for App Theme
                     Surface(
                         shape = GroupedItemShapes.Top,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -193,37 +222,27 @@ fun SettingsScreen(
                             ) {
                                 IconBadge(Icons.Filled.DarkMode, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                                 Column {
-                                    Text(
-                                        text = stringResource(R.string.setting_theme),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        text = "Switch between System, Light or Dark appearance",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Text(stringResource(R.string.setting_theme), style = MaterialTheme.typography.titleMedium)
+                                    Text("System, Light or Dark appearance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                             ) {
                                 val modes = ThemeMode.entries
                                 modes.forEachIndexed { index, mode ->
-                                    val checked = prefs.themeMode == mode
                                     val shapes = when (index) {
                                         0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                                         modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                                         else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                                     }
                                     ToggleButton(
-                                        checked = checked,
+                                        checked = prefs.themeMode == mode,
                                         onCheckedChange = { viewModel.update { it.copy(themeMode = mode) } },
                                         shapes = shapes,
                                         colors = ToggleButtonDefaults.toggleButtonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             checkedContainerColor = MaterialTheme.colorScheme.primary,
                                             checkedContentColor = MaterialTheme.colorScheme.onPrimary,
                                         ),
@@ -241,7 +260,7 @@ fun SettingsScreen(
                                         )
                                         Spacer(Modifier.size(6.dp))
                                         Text(
-                                            text = when (mode) {
+                                            when (mode) {
                                                 ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
                                                 ThemeMode.LIGHT -> stringResource(R.string.theme_light)
                                                 ThemeMode.DARK -> stringResource(R.string.theme_dark)
@@ -270,59 +289,41 @@ fun SettingsScreen(
                             ) {
                                 IconBadge(Icons.Filled.Layers, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                                 Column {
-                                    Text(
-                                        text = "Navigation tabs",
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        text = "Switch between floating liquid glass and standard tabs",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Text("Navigation tabs", style = MaterialTheme.typography.titleMedium)
+                                    Text("Floating liquid glass or standard bottom bar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                             ) {
                                 val styles = NavBarStyle.entries
                                 styles.forEachIndexed { index, style ->
-                                    val checked = prefs.navBarStyle == style
                                     val shapes = if (index == 0) {
                                         ButtonGroupDefaults.connectedLeadingButtonShapes()
                                     } else {
                                         ButtonGroupDefaults.connectedTrailingButtonShapes()
                                     }
                                     ToggleButton(
-                                        checked = checked,
+                                        checked = prefs.navBarStyle == style,
                                         onCheckedChange = { viewModel.update { it.copy(navBarStyle = style) } },
                                         shapes = shapes,
                                         colors = ToggleButtonDefaults.toggleButtonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             checkedContainerColor = MaterialTheme.colorScheme.primary,
                                             checkedContentColor = MaterialTheme.colorScheme.onPrimary,
                                         ),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                         modifier = Modifier.weight(1f),
                                     ) {
-                                        Text(
-                                            text = when (style) {
-                                                NavBarStyle.LIQUID_GLASS -> "Liquid Glass"
-                                                NavBarStyle.NORMAL -> "Normal"
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Text(if (style == NavBarStyle.LIQUID_GLASS) "Liquid Glass" else "Normal", maxLines = 1)
                                     }
                                 }
                             }
                         }
                     }
 
-                    val showDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    if (showDynamic) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         ExpressiveSwitchRow(
                             icon = Icons.Filled.Palette,
                             title = stringResource(R.string.setting_dynamic_color),
@@ -344,13 +345,13 @@ fun SettingsScreen(
                 }
 
                 // =============================================================
-                // 2. Maps & Live Places
+                // 2. Maps & Per-Provider Map Styles
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_maps)) {
                     ExpressiveValueRow(
                         icon = Icons.Filled.Layers,
                         title = "Mapbox & Studio",
-                        value = if (prefs.mapboxAccessToken.isNotBlank()) "Connected · configure styles" else "Connect a public access token",
+                        value = if (prefs.mapboxAccessToken.isNotBlank()) "Connected · configure token/style" else "Connect a public access token",
                         shape = GroupedItemShapes.Top,
                         onClick = { showMapboxSetup = true },
                     )
@@ -359,17 +360,21 @@ fun SettingsScreen(
                         title = stringResource(R.string.setting_default_provider),
                         value = providerName(prefs.mapProvider),
                         supportingExtra = providerRequirement(prefs.mapProvider),
-                        shape = GroupedItemShapes.Top,
-                        onClick = { dialog = SettingsDialog.PROVIDER },
+                        shape = GroupedItemShapes.Middle,
+                        onClick = { dialog = SettingsDialog.Provider },
                     )
 
-                    ExpressiveValueRow(
-                        icon = Icons.Filled.Layers,
-                        title = stringResource(R.string.setting_default_basemap),
-                        value = state.selectedBasemap?.name ?: "Default",
-                        shape = GroupedItemShapes.Middle,
-                        onClick = { dialog = SettingsDialog.BASEMAP },
-                    )
+                    // Individual Map Style picker for EVERY available map provider!
+                    MapProviderId.entries.forEach { provider ->
+                        val styleName = state.selectedProviderBasemaps[provider]?.name ?: "Default"
+                        ExpressiveValueRow(
+                            icon = Icons.Filled.Layers,
+                            title = "${providerName(provider)} style",
+                            value = styleName,
+                            shape = GroupedItemShapes.Middle,
+                            onClick = { dialog = SettingsDialog.ProviderBasemap(provider) },
+                        )
+                    }
 
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.Storefront,
@@ -379,7 +384,6 @@ fun SettingsScreen(
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(showMapPlaces = v) } },
                     )
-
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.FitScreen,
                         title = stringResource(R.string.setting_auto_fit),
@@ -388,7 +392,6 @@ fun SettingsScreen(
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(autoFitRoute = v) } },
                     )
-
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.Flag,
                         title = stringResource(R.string.setting_start_end),
@@ -397,7 +400,6 @@ fun SettingsScreen(
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(showStartEndMarkers = v) } },
                     )
-
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.Place,
                         title = stringResource(R.string.setting_waypoints),
@@ -406,7 +408,6 @@ fun SettingsScreen(
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(showWaypoints = v) } },
                     )
-
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.Explore,
                         title = stringResource(R.string.setting_compass),
@@ -415,7 +416,6 @@ fun SettingsScreen(
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(showCompass = v) } },
                     )
-
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.Straighten,
                         title = stringResource(R.string.setting_scale),
@@ -427,7 +427,53 @@ fun SettingsScreen(
                 }
 
                 // =============================================================
-                // 3. Routes Styling & Import (with Connected ToggleButtons)
+                // 3. Dedicated Map Icons & Marker Styles
+                // =============================================================
+                SettingsSection(title = "Map Icons & Marker Styles") {
+                    MarkerStylePickerCard(
+                        title = "Parking Icon",
+                        icon = Icons.Filled.DirectionsBike,
+                        shape = GroupedItemShapes.Top,
+                        options = ParkingMarkerStyle.entries,
+                        selected = prefs.parkingMarkerStyle,
+                        labelOf = { it.label },
+                        bitmapOf = { MapMarkerArt.createParkingMarker(context, it) },
+                        onSelect = { style -> viewModel.update { it.copy(parkingMarkerStyle = style) } },
+                    )
+                    MarkerStylePickerCard(
+                        title = "Route Start Icon (A)",
+                        icon = Icons.Filled.PlayArrow,
+                        shape = GroupedItemShapes.Middle,
+                        options = StartMarkerStyle.entries,
+                        selected = prefs.startMarkerStyle,
+                        labelOf = { it.label },
+                        bitmapOf = { MapMarkerArt.createStartMarker(context, it) },
+                        onSelect = { style -> viewModel.update { it.copy(startMarkerStyle = style) } },
+                    )
+                    MarkerStylePickerCard(
+                        title = "Route End Icon (B)",
+                        icon = Icons.Filled.Flag,
+                        shape = GroupedItemShapes.Middle,
+                        options = EndMarkerStyle.entries,
+                        selected = prefs.endMarkerStyle,
+                        labelOf = { it.label },
+                        bitmapOf = { MapMarkerArt.createEndMarker(context, it) },
+                        onSelect = { style -> viewModel.update { it.copy(endMarkerStyle = style) } },
+                    )
+                    MarkerStylePickerCard(
+                        title = "Waypoint Icon",
+                        icon = Icons.Filled.Place,
+                        shape = GroupedItemShapes.Bottom,
+                        options = WaypointMarkerStyle.entries,
+                        selected = prefs.waypointMarkerStyle,
+                        labelOf = { it.label },
+                        bitmapOf = { MapMarkerArt.createWaypointMarker(context, it) },
+                        onSelect = { style -> viewModel.update { it.copy(waypointMarkerStyle = style) } },
+                    )
+                }
+
+                // =============================================================
+                // 4. Route Line Styling, Color Modes & Arrows
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_routes)) {
                     ExpressiveSwitchRow(
@@ -439,7 +485,93 @@ fun SettingsScreen(
                         onCheckedChange = { v -> viewModel.update { it.copy(autoOpenImported = v) } },
                     )
 
-                    // Inline Expressive Width Selector
+                    // Route Line Color Mode Picker with live gradient preview bar
+                    Surface(
+                        onClick = { dialog = SettingsDialog.RouteColorModeDialog },
+                        shape = GroupedItemShapes.Middle,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column {
+                                        Text("Route line color mode", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            prefs.routeColorMode.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                            }
+                            val legend = RouteColorizer.legendFor(prefs.routeColorMode, prefs.routeLineColor)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(prefs.routeColorMode.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.horizontalGradient(legend.gradientArgb.map { Color(it) })),
+                                )
+                            }
+                        }
+                    }
+
+                    // Solid Color Swatches
+                    if (prefs.routeColorMode == RouteColorMode.SOLID) {
+                        Surface(
+                            shape = GroupedItemShapes.Middle,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("Custom route color", style = MaterialTheme.typography.titleSmall)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    RouteSolidColors.forEach { argb ->
+                                        val isSel = prefs.routeLineColor == argb
+                                        Surface(
+                                            onClick = { viewModel.update { it.copy(routeLineColor = argb) } },
+                                            shape = CircleShape,
+                                            color = Color(argb),
+                                            border = if (isSel) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            if (isSel) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Line Width Selector
                     Surface(
                         shape = GroupedItemShapes.Middle,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -449,10 +581,7 @@ fun SettingsScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(Icons.Filled.LineWeight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(stringResource(R.string.setting_line_width), style = MaterialTheme.typography.titleSmall)
                             }
@@ -473,20 +602,61 @@ fun SettingsScreen(
                                         shapes = shapes,
                                         colors = ToggleButtonDefaults.toggleButtonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                         ),
                                         modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(lineWidthLabel(w), maxLines = 1)
-                                    }
+                                    ) { Text(lineWidthLabel(w), maxLines = 1) }
                                 }
                             }
                         }
                     }
 
-                    // Inline Expressive Line Style Selector
+                    // Line Style Selector (Solid / Dashed / Arrows!)
+                    Surface(
+                        shape = GroupedItemShapes.Middle,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Filled.LineStyle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text(stringResource(R.string.setting_line_style), style = MaterialTheme.typography.titleSmall)
+                                    Text("Choose Arrows to show forward direction (A → B)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                            ) {
+                                val styles = RouteLineStyle.entries
+                                styles.forEachIndexed { idx, s ->
+                                    val shapes = when (idx) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        styles.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    }
+                                    ToggleButton(
+                                        checked = prefs.routeLineStyle == s,
+                                        onCheckedChange = { viewModel.update { it.copy(routeLineStyle = s) } },
+                                        shapes = shapes,
+                                        colors = ToggleButtonDefaults.toggleButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        ),
+                                        modifier = Modifier.weight(1f),
+                                    ) { Text(lineStyleLabel(s), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                    }
+
+                    // List Thumbnail Preview Modes
                     Surface(
                         shape = GroupedItemShapes.Bottom,
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -496,38 +666,24 @@ fun SettingsScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(Icons.Filled.LineStyle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(stringResource(R.string.setting_line_style), style = MaterialTheme.typography.titleSmall)
-                            }
+                            Text("Route card thumbnail style", style = MaterialTheme.typography.titleSmall)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                             ) {
-                                val styles = RouteLineStyle.entries
-                                styles.forEachIndexed { idx, s ->
-                                    val shapes = if (idx == 0) {
-                                        ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    } else {
-                                        ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    }
+                                ListPreviewMode.entries.forEachIndexed { idx, mode ->
+                                    val shapes = if (idx == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes()
                                     ToggleButton(
-                                        checked = prefs.routeLineStyle == s,
-                                        onCheckedChange = { viewModel.update { it.copy(routeLineStyle = s) } },
+                                        checked = prefs.routePreviewMode == mode,
+                                        onCheckedChange = { viewModel.update { it.copy(routePreviewMode = mode) } },
                                         shapes = shapes,
                                         colors = ToggleButtonDefaults.toggleButtonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                         ),
                                         modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(lineStyleLabel(s), maxLines = 1)
-                                    }
+                                    ) { Text(mode.label, maxLines = 1) }
                                 }
                             }
                         }
@@ -535,20 +691,16 @@ fun SettingsScreen(
                 }
 
                 // =============================================================
-                // 4. Backup & Local Storage
+                // 5. Backup & Storage
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_storage)) {
                     Surface(
                         shape = GroupedItemShapes.Top,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showBackupRestore = true },
+                        modifier = Modifier.fillMaxWidth().clickable { showBackupRestore = true },
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -557,29 +709,13 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                IconBadge(
-                                    Icons.Filled.Backup,
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.onPrimary,
-                                )
+                                IconBadge(Icons.Filled.Backup, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                                 Column {
-                                    Text(
-                                        text = "Backup & Restore",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                    Text(
-                                        text = "Export or restore saved places and tracks",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                    )
+                                    Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Export or restore saved places and tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                                 }
                             }
-                            Icon(
-                                Icons.Filled.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
 
@@ -593,20 +729,14 @@ fun SettingsScreen(
                             leadingContent = { Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                             headlineContent = { Text(stringResource(R.string.storage_saved_routes), fontWeight = FontWeight.SemiBold) },
                             supportingContent = {
-                                Text(
-                                    stringResource(
-                                        R.string.storage_summary,
-                                        state.routeCount,
-                                        Formatter.formatShortFileSize(context, state.importedBytes),
-                                    )
-                                )
+                                Text(stringResource(R.string.storage_summary, state.routeCount, Formatter.formatShortFileSize(context, state.importedBytes)))
                             },
                         )
                     }
                 }
 
                 // =============================================================
-                // 5. About LastTrack Brand Hero Card
+                // 6. About
                 // =============================================================
                 SettingsSection(title = stringResource(R.string.settings_about)) {
                     Surface(
@@ -615,40 +745,21 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Image(
                                 painter = painterResource(R.drawable.ic_lasttrack_logo),
                                 contentDescription = stringResource(R.string.app_name),
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape),
+                                modifier = Modifier.size(56.dp).clip(CircleShape),
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Text(
-                                    text = "Material 3 Expressive · Google Sans Flex",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                                Text("Material 3 Expressive · Google Sans Flex", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                            ) {
-                                Text(
-                                    text = "v$versionName",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                                Text("v$versionName", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }
                         }
                     }
@@ -656,9 +767,7 @@ fun SettingsScreen(
                     Surface(
                         shape = GroupedItemShapes.Middle,
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { dialog = SettingsDialog.PRIVACY },
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { dialog = SettingsDialog.Privacy },
                     ) {
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -671,9 +780,7 @@ fun SettingsScreen(
                     Surface(
                         shape = GroupedItemShapes.Bottom,
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { dialog = SettingsDialog.LICENSES },
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { dialog = SettingsDialog.Licenses },
                     ) {
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -687,24 +794,97 @@ fun SettingsScreen(
         }
     }
 
-    when (dialog) {
-        SettingsDialog.PROVIDER -> ChoiceDialog(
+    when (val activeDialog = dialog) {
+        SettingsDialog.Provider -> ChoiceDialog(
             title = stringResource(R.string.setting_default_provider),
             options = MapProviderId.entries.map { it to providerName(it) },
             selected = prefs.mapProvider,
-            onSelect = { provider -> viewModel.update { if (it.mapProvider == provider) it else it.copy(mapProvider = provider, basemapId = DEFAULT_BASEMAP_ID) } },
+            onSelect = { provider -> viewModel.update { if (it.mapProvider == provider) it else it.withSelectedProvider(provider) } },
             onDismiss = { dialog = null },
         )
-        SettingsDialog.BASEMAP -> ChoiceDialog(
-            title = stringResource(R.string.setting_default_basemap),
-            options = state.basemaps.map { it.id to it.name },
-            selected = state.selectedBasemap?.id ?: "",
-            onSelect = { id -> viewModel.update { it.copy(basemapId = id) } },
+        is SettingsDialog.ProviderBasemap -> {
+            val provider = activeDialog.provider
+            val options = state.allProviderBasemaps[provider].orEmpty().map { it.id to it.name }
+            val current = state.selectedProviderBasemaps[provider]?.id ?: prefs.basemapFor(provider)
+            ChoiceDialog(
+                title = "${providerName(provider)} Style",
+                options = options,
+                selected = current,
+                onSelect = { styleId -> viewModel.update { it.withProviderBasemap(provider, styleId) } },
+                onDismiss = { dialog = null },
+            )
+        }
+        SettingsDialog.RouteColorModeDialog -> ChoiceDialog(
+            title = "Route Line Color Mode",
+            options = RouteColorMode.entries.map { it to "${it.label} — ${it.subtitle}" },
+            selected = prefs.routeColorMode,
+            onSelect = { mode -> viewModel.update { it.copy(routeColorMode = mode) } },
             onDismiss = { dialog = null },
         )
-        SettingsDialog.PRIVACY -> InfoDialog(R.string.about_privacy, R.string.about_privacy_text) { dialog = null }
-        SettingsDialog.LICENSES -> InfoDialog(R.string.about_licenses, R.string.about_licenses_text) { dialog = null }
+        SettingsDialog.Privacy -> InfoDialog(R.string.about_privacy, R.string.about_privacy_text) { dialog = null }
+        SettingsDialog.Licenses -> InfoDialog(R.string.about_licenses, R.string.about_licenses_text) { dialog = null }
         null -> Unit
+    }
+}
+
+@Composable
+private fun <T> MarkerStylePickerCard(
+    title: String,
+    icon: ImageVector,
+    shape: Shape,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    bitmapOf: (T) -> android.graphics.Bitmap,
+    onSelect: (T) -> Unit,
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                options.forEach { option ->
+                    val isSelected = option == selected
+                    val bmp = remember(option) { bitmapOf(option) }
+                    Surface(
+                        onClick = { onSelect(option) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = labelOf(option),
+                                modifier = Modifier.size(34.dp),
+                            )
+                            Text(
+                                text = labelOf(option),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -726,11 +906,7 @@ private fun SettingsSection(
 
 @Composable
 private fun IconBadge(icon: ImageVector, container: Color, tint: Color) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = container,
-        modifier = Modifier.size(42.dp),
-    ) {
+    Surface(shape = RoundedCornerShape(14.dp), color = container, modifier = Modifier.size(42.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         }
@@ -781,9 +957,7 @@ private fun ExpressiveSwitchRow(
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        modifier = Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
     ) {
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -821,6 +995,7 @@ private fun lineStyleLabel(s: RouteLineStyle): String = stringResource(
     when (s) {
         RouteLineStyle.SOLID -> R.string.style_solid
         RouteLineStyle.DASHED -> R.string.style_dashed
+        RouteLineStyle.ARROWS -> R.string.style_arrows
     },
 )
 

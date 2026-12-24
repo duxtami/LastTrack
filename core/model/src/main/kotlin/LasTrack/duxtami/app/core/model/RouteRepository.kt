@@ -30,6 +30,7 @@ interface RouteRepository {
     suspend fun getRoutePoints(id: String): RouteGeometry?
 
     suspend fun renameRoute(id: String, newName: String)
+    suspend fun reverseRoute(id: String): RouteSummary
     suspend fun deleteRoute(id: String)
 
     /** Writes the original imported file (byte-for-byte, so nothing is lost) to a user-chosen content:// URI. */

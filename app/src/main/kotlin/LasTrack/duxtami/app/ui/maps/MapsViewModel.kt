@@ -5,7 +5,6 @@ import LasTrack.duxtami.app.core.map.MapAvailability
 import LasTrack.duxtami.app.core.map.MapProvider
 import LasTrack.duxtami.app.core.map.MapProviderRegistry
 import LasTrack.duxtami.app.core.model.AppPreferences
-import LasTrack.duxtami.app.core.model.DEFAULT_BASEMAP_ID
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.GeoRoute
 import LasTrack.duxtami.app.core.model.MapProviderId
@@ -16,22 +15,28 @@ import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.core.model.SavedPlacesRepository
-import androidx.lifecycle.SavedStateHandle
+import LasTrack.duxtami.app.core.parser.RouteDirectionsEngine
+import LasTrack.duxtami.app.core.parser.RouteDirectionsPlan
+import LasTrack.duxtami.app.core.parser.RouteNavigationProgress
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
 import javax.inject.Inject
 
 data class ProviderOption(val id: MapProviderId, val availability: MapAvailability)
@@ -44,64 +49,89 @@ data class MapsUiState(
     val availableBasemaps: List<BasemapStyle> = emptyList(),
     val route: RouteSummary? = null,
     val routeGeometry: RouteGeometry? = null,
+    val autoFitPendingRouteId: String? = null,
+    val isNavigating: Boolean = false,
+    val directionsPlan: RouteDirectionsPlan? = null,
+    val navigationProgress: RouteNavigationProgress? = null,
     val pinnedRoutes: List<RouteGeometry> = emptyList(),
     val preferences: AppPreferences = AppPreferences(),
     val recordingStatus: RecordingStatus = RecordingStatus.IDLE,
     val recordingStats: RecordingStats = RecordingStats(),
     val recordedPoints: List<GeoPoint> = emptyList(),
     val recordedSegmentStarts: List<Int> = listOf(0),
+    val isRecordingMinimized: Boolean = false,
     val parkedBike: ParkedBikeReminder? = null,
     val currentLocation: GeoPoint? = null,
     val nearbyPois: List<MapPoi> = emptyList(),
     val savedPlaces: List<SavedPlace> = emptyList(),
     val isLoadingPois: Boolean = false,
+    val cameraState: MapCameraState = MapCameraState(),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MapsViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
     private val registry: MapProviderRegistry,
     private val preferences: PreferencesRepository,
     private val repository: RouteRepository,
     private val savedPlacesRepository: SavedPlacesRepository,
     val recordingManager: TrackRecordingManager,
+    val sessionState: MapSessionState,
 ) : ViewModel() {
-    private val routeId: String? = savedStateHandle["routeId"]
-    private val activeRouteDismissed = MutableStateFlow(false)
+
     private val nearbyPoisState = MutableStateFlow<List<MapPoi>>(emptyList())
     private val isLoadingPoisState = MutableStateFlow(false)
+    private val geometryRevision = MutableStateFlow(0)
     private var poiFetchJob: Job? = null
+    private var cameraPersistJob: Job? = null
 
-    private val routeFlow: Flow<RouteSummary?> = combine(
-        routeId?.let { repository.observeRoute(it) } ?: flowOf(null),
-        activeRouteDismissed,
-    ) { route: RouteSummary?, dismissed: Boolean -> if (dismissed) null else route }
+    init {
+        viewModelScope.launch {
+            val prefs = preferences.preferences.first()
+            sessionState.seedCameraIfUnset(
+                lat = prefs.lastMapLat,
+                lon = prefs.lastMapLon,
+                zoom = prefs.lastMapZoom,
+                bearing = prefs.lastMapBearing,
+                pitch = prefs.lastMapPitch,
+            )
+            // Restore last opened route if session doesn't already hold one
+            if (sessionState.activeRouteId.value == null && prefs.activeRouteId != null) {
+                sessionState.openRoute(prefs.activeRouteId, requestAutoFit = false)
+            }
+        }
+    }
+
+    private val routeFlow: Flow<RouteSummary?> = sessionState.activeRouteId
+        .distinctUntilChanged()
+        .flatMapLatest { id -> id?.let { repository.observeRoute(it) } ?: flowOf(null) }
 
     private val geometryFlow: Flow<RouteGeometry?> = combine(
-        flow {
-            if (routeId != null) {
-                emit(repository.getRoutePoints(routeId))
-            } else {
-                emit(null)
+        sessionState.activeRouteId,
+        geometryRevision,
+    ) { id, rev -> id to rev }
+        .distinctUntilChanged()
+        .flatMapLatest { (id, _) ->
+            flow {
+                if (id != null) emit(runCatching { repository.getRoutePoints(id) }.getOrNull())
+                else emit(null)
             }
-        },
-        activeRouteDismissed,
-    ) { geom: RouteGeometry?, dismissed: Boolean -> if (dismissed) null else geom }
+        }
 
     private val pinnedRoutesFlow: Flow<List<RouteGeometry>> = combine(
         preferences.preferences,
         repository.observeRoutes(),
-    ) { prefs, allRoutes ->
+        sessionState.activeRouteId,
+        geometryRevision,
+    ) { prefs, allRoutes, activeId, _ ->
         val validIds = allRoutes.map { it.id }.toSet()
-        prefs.visibleRouteIds.filter { it in validIds && it != routeId }
-    }.let { idsFlow ->
+        prefs.visibleRouteIds.filter { it in validIds && it != activeId }
+    }.flatMapLatest { ids ->
         flow {
-            idsFlow.collect { ids ->
-                val geometries = ids.mapNotNull { id ->
-                    runCatching { repository.getRoutePoints(id) }.getOrNull()
-                }
-                emit(geometries)
+            val geometries = ids.mapNotNull { id ->
+                runCatching { repository.getRoutePoints(id) }.getOrNull()
             }
+            emit(geometries)
         }
     }
 
@@ -111,12 +141,19 @@ class MapsViewModel @Inject constructor(
         val recPoints: List<GeoPoint>,
         val parkedBike: ParkedBikeReminder?,
         val curLoc: GeoPoint?,
+        val minimized: Boolean,
     )
 
     private data class PoiStateBundle(
         val pois: List<MapPoi>,
         val saved: List<SavedPlace>,
         val loading: Boolean,
+    )
+
+    private data class NavBundle(
+        val navRouteId: String?,
+        val autoFitRouteId: String?,
+        val camera: MapCameraState,
     )
 
     private val baseMapFlow = combine(
@@ -126,27 +163,34 @@ class MapsViewModel @Inject constructor(
         pinnedRoutesFlow,
     ) { prefs, route, geometry, pinned ->
         val provider: MapProvider? = registry.get(prefs.mapProvider)
+        val activeBasemapId = prefs.basemapFor(prefs.mapProvider)
         MapsUiState(
             providers = registry.all.map { ProviderOption(it.id, it.availability) },
             selected = prefs.mapProvider,
             selectedAvailability = provider?.availability ?: MapAvailability.Unavailable("unknown provider"),
-            basemap = registry.resolveBasemap(prefs.mapProvider, prefs.basemapId),
+            basemap = registry.resolveBasemap(prefs.mapProvider, activeBasemapId),
             availableBasemaps = registry.basemapsFor(prefs.mapProvider),
             route = route,
             routeGeometry = geometry,
+            directionsPlan = geometry?.let { RouteDirectionsEngine.buildPlan(it) },
             pinnedRoutes = pinned,
             preferences = prefs,
         )
     }
 
     private val recordingStateFlow = combine(
-        recordingManager.status,
-        recordingManager.stats,
-        recordingManager.recordedPoints,
-        recordingManager.parkedBike,
-        recordingManager.currentLocation,
-    ) { status, stats, recPoints, parkedBike, curLoc ->
-        RecordStateBundle(status, stats, recPoints, parkedBike, curLoc)
+        combine(
+            recordingManager.status,
+            recordingManager.stats,
+            recordingManager.recordedPoints,
+        ) { s, st, pts -> Triple(s, st, pts) },
+        combine(
+            recordingManager.parkedBike,
+            recordingManager.currentLocation,
+            sessionState.isRecordingMinimized,
+        ) { bike, loc, min -> Triple(bike, loc, min) },
+    ) { (status, stats, recPoints), (parkedBike, curLoc, minimized) ->
+        RecordStateBundle(status, stats, recPoints, parkedBike, curLoc, minimized)
     }
 
     private val poiBundleFlow = combine(
@@ -157,29 +201,110 @@ class MapsViewModel @Inject constructor(
         PoiStateBundle(pois, saved.filter { it.showOnMap }, loading)
     }
 
-    val uiState: StateFlow<MapsUiState> = combine(baseMapFlow, recordingStateFlow, poiBundleFlow) { base, rec, poi ->
+    private val navBundleFlow = combine(
+        sessionState.navigatingRouteId,
+        sessionState.autoFitPendingRouteId,
+        sessionState.camera,
+    ) { navId, autoFitId, cam -> NavBundle(navId, autoFitId, cam) }
+
+    val uiState: StateFlow<MapsUiState> = combine(
+        baseMapFlow,
+        recordingStateFlow,
+        poiBundleFlow,
+        navBundleFlow,
+    ) { base, rec, poi, nav ->
+        val isNavActive = nav.navRouteId != null && nav.navRouteId == base.route?.id && base.directionsPlan != null
+        val navProgress = if (isNavActive && rec.curLoc != null && base.directionsPlan != null) {
+            RouteDirectionsEngine.snapToRoute(rec.curLoc.latitude, rec.curLoc.longitude, base.directionsPlan)
+        } else null
         base.copy(
             recordingStatus = rec.status,
             recordingStats = rec.stats,
             recordedPoints = rec.recPoints,
             recordedSegmentStarts = recordingManager.recordedSegmentStarts,
+            isRecordingMinimized = rec.minimized,
             parkedBike = rec.parkedBike,
             currentLocation = rec.curLoc,
             nearbyPois = if (base.preferences.showMapPlaces) poi.pois else emptyList(),
             savedPlaces = poi.saved,
             isLoadingPois = poi.loading,
+            autoFitPendingRouteId = nav.autoFitRouteId,
+            isNavigating = isNavActive,
+            navigationProgress = navProgress,
+            cameraState = nav.camera,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapsUiState())
 
+    fun handleIncomingRoute(routeId: String?, startNavigation: Boolean) {
+        if (routeId.isNullOrBlank()) return
+        val changed = sessionState.activeRouteId.value != routeId
+        sessionState.openRoute(routeId, requestAutoFit = changed)
+        if (startNavigation) {
+            sessionState.startNavigation(routeId)
+        }
+        viewModelScope.launch {
+            preferences.update { it.copy(activeRouteId = routeId) }
+        }
+    }
+
+    fun consumeAutoFit(routeId: String) {
+        sessionState.consumeAutoFit(routeId)
+    }
+
+    fun onCameraMoved(lat: Double, lon: Double, zoom: Double, bearing: Double = 0.0, pitch: Double = 0.0) {
+        sessionState.updateCamera(lat, lon, zoom, bearing, pitch)
+        cameraPersistJob?.cancel()
+        cameraPersistJob = viewModelScope.launch {
+            delay(500L)
+            preferences.update {
+                it.copy(
+                    lastMapLat = lat,
+                    lastMapLon = lon,
+                    lastMapZoom = zoom,
+                    lastMapBearing = bearing,
+                    lastMapPitch = pitch,
+                )
+            }
+        }
+    }
+
+    fun updateMapSurfaceBrightness(topDark: Boolean?, bottomDark: Boolean?) {
+        sessionState.updateMapSurfaceBrightness(topDark, bottomDark)
+    }
+
+    fun setRecordingMinimized(minimized: Boolean) {
+        sessionState.setRecordingMinimized(minimized)
+    }
+
+    fun startRouteNavigation() {
+        val routeId = sessionState.activeRouteId.value ?: return
+        sessionState.startNavigation(routeId)
+    }
+
+    fun stopRouteNavigation() {
+        sessionState.stopNavigation()
+    }
+
+    fun flipActiveRoute() {
+        val routeId = sessionState.activeRouteId.value ?: return
+        viewModelScope.launch {
+            runCatching { repository.reverseRoute(routeId) }
+            geometryRevision.value += 1
+        }
+    }
+
     fun selectProvider(id: MapProviderId) {
         viewModelScope.launch {
-            preferences.update { if (it.mapProvider == id) it else it.copy(mapProvider = id, basemapId = DEFAULT_BASEMAP_ID) }
+            preferences.update { if (it.mapProvider == id) it else it.withSelectedProvider(id) }
         }
     }
 
     fun configureMapbox(token: String, style: String) {
         viewModelScope.launch {
-            preferences.update { it.copy(mapboxAccessToken = token, mapboxStyleUri = style, mapProvider = MapProviderId.MAPBOX) }
+            preferences.update {
+                it.copy(mapboxAccessToken = token, mapboxStyleUri = style)
+                    .withSelectedProvider(MapProviderId.MAPBOX)
+            }
         }
     }
 
@@ -189,13 +314,7 @@ class MapsViewModel @Inject constructor(
 
     fun selectBasemap(id: String) {
         viewModelScope.launch {
-            preferences.update { it.copy(basemapId = id) }
-        }
-    }
-
-    fun toggleShowMapPlaces() {
-        viewModelScope.launch {
-            preferences.update { it.copy(showMapPlaces = !it.showMapPlaces) }
+            preferences.update { it.withProviderBasemap(it.mapProvider, id) }
         }
     }
 
@@ -236,16 +355,24 @@ class MapsViewModel @Inject constructor(
         }
     }
 
-    fun startRecording(): Boolean = recordingManager.startRecording()
+    fun startRecording(): Boolean {
+        sessionState.setRecordingMinimized(false)
+        return recordingManager.startRecording()
+    }
 
     fun pauseRecording() = recordingManager.pauseRecording()
 
     fun resumeRecording() = recordingManager.resumeRecording()
 
-    fun stopAndDiscard() = recordingManager.stopAndDiscard()
+    fun stopAndDiscard() {
+        sessionState.setRecordingMinimized(false)
+        recordingManager.stopAndDiscard()
+    }
 
-    suspend fun stopAndSave(name: String? = null, desc: String? = null): GeoRoute? =
-        recordingManager.stopAndSave(name, desc)
+    suspend fun stopAndSave(name: String? = null, desc: String? = null): GeoRoute? {
+        sessionState.setRecordingMinimized(false)
+        return recordingManager.stopAndSave(name, desc)
+    }
 
     fun setParkedBike(note: String = "Parked Bike"): ParkedBikeReminder? =
         recordingManager.setParkedBike(note)
@@ -256,7 +383,10 @@ class MapsViewModel @Inject constructor(
         recordingManager.addWaypoint(name, description)
 
     fun clearActiveRoute() {
-        activeRouteDismissed.value = true
+        sessionState.openRoute(null)
+        viewModelScope.launch {
+            preferences.update { it.copy(activeRouteId = null) }
+        }
     }
 
     fun savePlace(

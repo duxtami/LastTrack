@@ -54,6 +54,7 @@
 
     <!-- Snackbar messages -->
     <string name="msg_renamed">Route renamed</string>
+    <string name="msg_reversed">Route direction flipped (B → A)</string>
     <string name="msg_deleted">Route deleted</string>
     <string name="msg_exported">File exported</string>
     <string name="msg_export_failed">Couldn\'t export the file</string>
@@ -103,7 +104,7 @@
     <string name="provider_osm">OpenStreetMap</string>
     <string name="provider_google">Google Maps</string>
     <string name="provider_arcgis">ArcGIS</string>
-    <string name="provider_osm_requirement">Dark Mode HD tiles (Keyless OpenStreetMap)</string>
+    <string name="provider_osm_requirement">Standard, Dark, Satellite, Topo &amp; Trails (Keyless)</string>
     <string name="provider_google_requirement">Official Google Maps HD tiles, Dark, Satellite &amp; Terrain</string>
     <string name="provider_arcgis_requirement">Official Esri World Street, Satellite Hybrid, Topo &amp; Dark</string>
     <string name="availability_ready">Ready</string>
@@ -151,6 +152,7 @@
     <string name="width_thick">Thick</string>
     <string name="style_solid">Solid</string>
     <string name="style_dashed">Dashed</string>
+    <string name="style_arrows">Arrows (A→B)</string>
     <string name="storage_saved_routes">Saved routes</string>
     <string name="storage_summary">%1$d routes · %2$s of original files</string>
     <string name="storage_local_only">Stored on this device only</string>

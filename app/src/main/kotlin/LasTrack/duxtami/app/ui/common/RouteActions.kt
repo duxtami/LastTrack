@@ -6,12 +6,15 @@ import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 
 /** One-shot messages surfaced as snackbars. Mapped to strings in the UI layer. */
-enum class UiMessage { RENAMED, DELETED, EXPORTED, EXPORT_FAILED, SHARE_FAILED, ACTION_FAILED }
+enum class UiMessage { RENAMED, REVERSED, DELETED, EXPORTED, EXPORT_FAILED, SHARE_FAILED, ACTION_FAILED }
 
 /** Shared route operations for every screen that lists or shows a route. No Android types, no UI. */
 class RouteActions @Inject constructor(private val repository: RouteRepository) {
     suspend fun rename(id: String, name: String): UiMessage =
         runCatchingMessage(UiMessage.RENAMED, UiMessage.ACTION_FAILED) { repository.renameRoute(id, name) }
+
+    suspend fun reverse(id: String): UiMessage =
+        runCatchingMessage(UiMessage.REVERSED, UiMessage.ACTION_FAILED) { repository.reverseRoute(id) }
 
     suspend fun delete(id: String): UiMessage =
         runCatchingMessage(UiMessage.DELETED, UiMessage.ACTION_FAILED) { repository.deleteRoute(id) }
