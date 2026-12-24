@@ -103,7 +103,6 @@ class MapsViewModel @Inject constructor(
     }
 
     private val routeFlow: Flow<RouteSummary?> = sessionState.activeRouteId
-        .distinctUntilChanged()
         .flatMapLatest { id -> id?.let { repository.observeRoute(it) } ?: flowOf(null) }
 
     private val geometryFlow: Flow<RouteGeometry?> = combine(
