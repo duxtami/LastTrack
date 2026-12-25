@@ -18,8 +18,8 @@ class OpenStreetMapProvider : MapProvider {
     override val basemaps: List<BasemapStyle> = listOf(
         BasemapStyle("osm_standard", "Standard (OSM)"),
         BasemapStyle("osm_dark", "Dark Mode (OSM HD)"),
-        BasemapStyle("osm_satellite", "Satellite (Open Imagery)"),
-        BasemapStyle("osm_satellite_hybrid", "Satellite Hybrid (OSM)"),
+        BasemapStyle("osm_satellite", "Satellite (EOX Sentinel-2)"),
+        BasemapStyle("osm_satellite_hybrid", "Satellite Hybrid (EOX + OSM)"),
         BasemapStyle("osm_topo", "OpenTopoMap · Terrain"),
         BasemapStyle("osm_cyclosm", "CyclOSM · Trails"),
         BasemapStyle("osm_hot", "Humanitarian (HOT)"),

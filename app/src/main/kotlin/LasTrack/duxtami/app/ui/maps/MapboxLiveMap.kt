@@ -12,6 +12,8 @@ import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,10 +44,8 @@ import com.mapbox.maps.extension.style.expressions.generated.Expression.Companio
 import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.layers.addLayerAt
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
-import com.mapbox.maps.extension.style.layers.generated.rasterLayer
 import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
-import com.mapbox.maps.extension.style.sources.generated.rasterSource
 import com.mapbox.maps.extension.style.terrain.generated.removeTerrain
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
@@ -120,38 +120,6 @@ private class MapboxLayers(view: MapView) {
         places.addClickListener { annotation -> actions[annotation.id]?.invoke(); true }
     }
 }
-
-private const val SATELLITE_FALLBACK_STYLE_JSON = """
-{
-  "version": 8,
-  "name": "Satellite Fallback",
-  "sources": {
-    "esri-sat": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    },
-    "esri-labels": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    },
-    "esri-roads": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    }
-  },
-  "layers": [
-    {"id": "esri-sat-layer", "type": "raster", "source": "esri-sat"},
-    {"id": "esri-roads-layer", "type": "raster", "source": "esri-roads"},
-    {"id": "esri-labels-layer", "type": "raster", "source": "esri-labels"}
-  ]
-}
-"""
 
 @Composable
 fun MapboxLiveMap(
@@ -232,7 +200,7 @@ fun MapboxLiveMap(
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<String?>(null) }
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
-    var satelliteFallbackApplied by remember(mapView) { mutableStateOf(false) }
+    var retryCount by remember(mapView) { mutableStateOf(0) }
 
     DisposableEffect(mapView, lifecycleOwner) {
         onCreated(controller)
@@ -251,25 +219,10 @@ fun MapboxLiveMap(
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
             if (isDisposed) return@subscribeMapLoadingError
             val msg = event.message
-            // Automatically recover from HTTP 429 rate-limit errors on Mapbox Satellite tiles
-            // by seamlessly switching to keyless high-res Esri Satellite Imagery + labels!
             val isRateLimited = msg.contains("429") || msg.contains("rate limit", ignoreCase = true)
             AppLogger.w("Mapbox", "Map loading error (rateLimited=$isRateLimited): $msg")
-            if (isRateLimited && basemapId == "mapbox_satellite" && !satelliteFallbackApplied) {
-                satelliteFallbackApplied = true
-                loadingError = null
-                runCatching {
-                    mapView.mapboxMap.loadStyle(SATELLITE_FALLBACK_STYLE_JSON) {
-                        if (isDisposed) return@loadStyle
-                        if (layers == null) layers = MapboxLayers(mapView)
-                        styleRevision += 1
-                    }
-                }.onFailure { AppLogger.e("Mapbox", "Satellite fallback style failed", it) }
-            } else if (!isRateLimited) {
-                loadingError = "Mapbox: $msg"
-            } else {
-                loadingError = null
-            }
+            // Never switch providers silently; Mapbox must remain Mapbox.
+            loadingError = if (isRateLimited) "Mapbox request limit reached. Try again later." else "Mapbox: $msg"
         }
         val observer = LifecycleEventObserver { _, event ->
             if (isDisposed) return@LifecycleEventObserver
@@ -296,38 +249,23 @@ fun MapboxLiveMap(
     }
 
     // Load Mapbox style only when style key actually changes (prevents redundant bursts & 429s)
-    LaunchedEffect(mapView, basemapId, preferences.mapboxStyleUri) {
-        val styleUri = when (basemapId) {
+    LaunchedEffect(mapView, basemapId, preferences.mapboxStyleUri, retryCount) {
+        val styleUri = IndependentSatelliteSources.mapboxSatelliteUri(basemapId) ?: when (basemapId) {
             "mapbox_dark" -> Style.DARK
             "mapbox_outdoors" -> Style.OUTDOORS
-            "mapbox_satellite" -> Style.SATELLITE
             "mapbox_studio" -> preferences.mapboxStyleUri.ifBlank { Style.STANDARD }
             else -> Style.STANDARD
         }
-        val styleKey = "$basemapId|$styleUri"
+        val styleKey = "$basemapId|$styleUri|$retryCount"
         if (lastLoadedStyleKey == styleKey) return@LaunchedEffect
         lastLoadedStyleKey = styleKey
-        satelliteFallbackApplied = false
         loadingError = null
 
         mapView.mapboxMap.loadStyle(styleUri) { style ->
             if (layers == null) layers = MapboxLayers(mapView)
             // Avoid attaching extra DEM tiles onto satellite unless user explicitly enabled 3D
-            if (preferences.map3d && basemapId != "mapbox_satellite") {
+            if (preferences.map3d) {
                 apply3dIfNeeded(style, basemapId, true)
-            }
-            if (basemapId == "mapbox_satellite") {
-                // Add lightweight open transportation + boundary labels over Mapbox Satellite
-                // so we avoid double-charging Mapbox vector streets tiles (major cause of 429s!)
-                runCatching {
-                    if (!style.styleSourceExists("lasttrack-sat-labels")) {
-                        style.addSource(rasterSource("lasttrack-sat-labels") {
-                            tiles(listOf("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"))
-                            tileSize(256)
-                        })
-                        style.addLayer(rasterLayer("lasttrack-sat-labels-layer", "lasttrack-sat-labels") {})
-                    }
-                }
             }
             styleRevision += 1
             loadingError = null
@@ -341,9 +279,7 @@ fun MapboxLiveMap(
             MapAnimationOptions.mapAnimationOptions { duration(400L) },
         )
         mapView.mapboxMap.getStyle { style ->
-            if (!satelliteFallbackApplied) {
-                apply3dIfNeeded(style, basemapId, preferences.map3d)
-            }
+            apply3dIfNeeded(style, basemapId, preferences.map3d)
         }
     }
 
@@ -454,7 +390,7 @@ fun MapboxLiveMap(
         overlays.places.deleteAll()
         overlays.actions.clear()
         val density = context.resources.displayMetrics.density.toDouble()
-        val dark = basemapId == "mapbox_dark" || basemapId == "mapbox_satellite"
+        val dark = basemapId == "mapbox_dark" || IndependentSatelliteSources.isMapboxSatellite(basemapId)
         if (preferences.showMapPlaces) nearbyPois.forEach { poi ->
             val annotation = overlays.places.create(
                 PointAnnotationOptions()
@@ -582,7 +518,10 @@ fun MapboxLiveMap(
                 color = MaterialTheme.colorScheme.errorContainer,
                 shape = MaterialTheme.shapes.medium,
             ) {
-                Text(message, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(message, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { retryCount += 1; loadingError = null }) { Text("Retry Mapbox") }
+                }
             }
         }
     }
@@ -596,7 +535,7 @@ private fun apply3dIfNeeded(style: Style, basemapId: String?, enabled: Boolean) 
         runCatching { if (style.styleLayerExists(buildingsLayerId)) style.removeStyleLayer(buildingsLayerId) }
         return
     }
-    if (basemapId != "mapbox_satellite") {
+    if (!IndependentSatelliteSources.isMapboxSatellite(basemapId)) {
         runCatching {
             if (!style.styleSourceExists(demSourceId)) {
                 style.addSource(rasterDemSource(demSourceId) {

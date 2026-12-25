@@ -107,12 +107,17 @@ Shared Google Maps links resolve coordinates and can be inspected on the selecte
 
 Offline region downloads, route editing, elevation charts, format conversion on export, and cloud sync.
 
+## Satellite imagery
+OpenStreetMap does not provide its own satellite photography. Its Satellite choices use EOX's independent Sentinel-2 cloudless 2024 Web Mercator tiles, with an optional transparent OSM-derived EOX label layer. EOX is provided as-is for non-commercial applications; the map shows attribution and links to [EOX Maps](https://maps.eox.at/) and [OSM contributors](https://www.openstreetmap.org/copyright). The imagery is a 10 m mosaic, not high-detail aerial photography; zooming in further does not add actual image detail. Labels are available from the EOX tile service through zoom 14, and LastTrack's existing OSM place overlays remain available at close zooms.
+
+Mapbox uses its own native Satellite and Satellite Streets maps (the existing saved Satellite choice remains Satellite Streets). Rate limits no longer switch to ArcGIS imagery: retry the original provider or explicitly choose another provider.
+
 ## Mapbox and real 3D
 
 Open **Settings → Mapbox & Studio** and enter your own public `pk.` access token.
 Optionally enter a published `mapbox://styles/username/style-id` URI and select the Studio basemap.
 The 3D control uses native camera pitch, DEM terrain and buildings with the Mapbox renderer.
-Standard, Dark, Outdoors and Satellite Streets styles are included. Mapbox requires network access
+Standard, Dark, Outdoors, Satellite and Satellite Streets styles are included. Mapbox requires network access
 and a valid account token; it is not silently replaced with raster tiles when disconnected.
 
 ## GitHub builds

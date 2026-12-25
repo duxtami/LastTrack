@@ -12,7 +12,8 @@ class MapboxProvider : MapProvider {
         BasemapStyle("mapbox_standard", "Standard · 3D buildings"),
         BasemapStyle("mapbox_dark", "Dark"),
         BasemapStyle("mapbox_outdoors", "Outdoors & trails"),
-        BasemapStyle("mapbox_satellite", "Satellite streets"),
+        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE, "Satellite"),
+        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS, "Satellite Streets"),
         BasemapStyle("mapbox_studio", "My Mapbox Studio style"),
     )
 }

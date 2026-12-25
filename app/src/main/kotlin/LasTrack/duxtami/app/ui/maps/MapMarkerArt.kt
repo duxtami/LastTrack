@@ -47,6 +47,10 @@ object MapMarkerArt {
                     strokeJoin = Paint.Join.ROUND
                 })
             }
+            StartMarkerStyle.START_RING -> createShapeBadge(d, "#00875A", BadgeShape.CIRCLE, BadgeGlyph.RING)
+            StartMarkerStyle.START_HEX -> createShapeBadge(d, "#00A859", BadgeShape.HEX, BadgeGlyph.LETTER, "A")
+            StartMarkerStyle.START_ROCKET -> createShapeBadge(d, "#006B49", BadgeShape.SHIELD, BadgeGlyph.ARROW)
+            StartMarkerStyle.START_TILE -> createShapeBadge(d, "#00875A", BadgeShape.TILE, BadgeGlyph.PLAY)
         }
     }
 
@@ -72,6 +76,10 @@ object MapMarkerArt {
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE },
                 )
             }
+            EndMarkerStyle.FINISH_RING -> createShapeBadge(d, "#B3261E", BadgeShape.CIRCLE, BadgeGlyph.RING)
+            EndMarkerStyle.FINISH_HEX -> createShapeBadge(d, "#D93025", BadgeShape.HEX, BadgeGlyph.LETTER, "B")
+            EndMarkerStyle.FINISH_TARGET -> createShapeBadge(d, "#B3261E", BadgeShape.SHIELD, BadgeGlyph.TARGET)
+            EndMarkerStyle.FINISH_TILE -> createShapeBadge(d, "#C62828", BadgeShape.TILE, BadgeGlyph.CHECK)
         }
     }
 
@@ -90,6 +98,10 @@ object MapMarkerArt {
             }
             ParkingMarkerStyle.BIKE_BADGE -> createVehiclePin(d, Color.parseColor("#00796B"), isCar = false)
             ParkingMarkerStyle.CAR_BADGE -> createVehiclePin(d, Color.parseColor("#3949AB"), isCar = true)
+            ParkingMarkerStyle.PARKING_SHIELD -> createShapeBadge(d, "#1565C0", BadgeShape.SHIELD, BadgeGlyph.LETTER, "P")
+            ParkingMarkerStyle.PARKING_HEX -> createShapeBadge(d, "#3949AB", BadgeShape.HEX, BadgeGlyph.LETTER, "P")
+            ParkingMarkerStyle.PARKING_GARAGE -> createShapeBadge(d, "#006875", BadgeShape.CIRCLE, BadgeGlyph.GARAGE)
+            ParkingMarkerStyle.PARKING_SIGN -> createShapeBadge(d, "#0B57D0", BadgeShape.TILE, BadgeGlyph.LETTER, "P")
         }
     }
 
@@ -147,6 +159,10 @@ object MapMarkerArt {
             WaypointMarkerStyle.PIN_DOT -> {
                 createLetterPin(d, Color.parseColor("#7E57C2"), "•")
             }
+            WaypointMarkerStyle.WAYPOINT_RING -> createShapeBadge(d, "#7E57C2", BadgeShape.CIRCLE, BadgeGlyph.RING)
+            WaypointMarkerStyle.WAYPOINT_HEX -> createShapeBadge(d, "#6750A4", BadgeShape.HEX, BadgeGlyph.DOT)
+            WaypointMarkerStyle.WAYPOINT_CROSS -> createShapeBadge(d, "#6D28D9", BadgeShape.CIRCLE, BadgeGlyph.TARGET)
+            WaypointMarkerStyle.WAYPOINT_TILE -> createShapeBadge(d, "#7E57C2", BadgeShape.TILE, BadgeGlyph.DOT)
         }
     }
 
@@ -229,6 +245,77 @@ object MapMarkerArt {
         c.drawCircle(cx, cy, size * 0.30f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         c.drawCircle(cx, cy, size * 0.21f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF1744") })
         return bmp
+    }
+
+    private enum class BadgeShape { CIRCLE, TILE, HEX, SHIELD }
+    private enum class BadgeGlyph { LETTER, RING, DOT, TARGET, PLAY, ARROW, CHECK, GARAGE }
+
+    // Normalized vector artwork with a white outline so every style stays readable on imagery.
+    private fun createShapeBadge(
+        density: Float,
+        color: String,
+        shape: BadgeShape,
+        glyph: BadgeGlyph,
+        letter: String = "",
+    ): Bitmap {
+        val size = (42 * density).toInt().coerceAtLeast(42)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.scale(size / 42f, size / 42f)
+        val outline = Path().apply {
+            when (shape) {
+                BadgeShape.CIRCLE -> addCircle(21f, 21f, 16f, Path.Direction.CW)
+                BadgeShape.TILE -> addRoundRect(RectF(5f, 5f, 37f, 37f), 8f, 8f, Path.Direction.CW)
+                BadgeShape.HEX -> {
+                    moveTo(21f, 3.5f); lineTo(36.2f, 12.2f); lineTo(36.2f, 29.8f)
+                    lineTo(21f, 38.5f); lineTo(5.8f, 29.8f); lineTo(5.8f, 12.2f); close()
+                }
+                BadgeShape.SHIELD -> {
+                    moveTo(21f, 4f); lineTo(36f, 8f); lineTo(34f, 24f)
+                    quadTo(32f, 33f, 21f, 38f); quadTo(10f, 33f, 8f, 24f)
+                    lineTo(6f, 8f); close()
+                }
+            }
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor(color) }
+        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE }
+        val stroke = Paint(white).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.4f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(outline, fill)
+        canvas.drawPath(outline, Paint(stroke).apply { strokeWidth = 3f })
+        when (glyph) {
+            BadgeGlyph.LETTER -> {
+                white.textSize = 19f; white.typeface = Typeface.DEFAULT_BOLD; white.textAlign = Paint.Align.CENTER
+                canvas.drawText(letter, 21f, 21f - (white.ascent() + white.descent()) / 2f, white)
+            }
+            BadgeGlyph.RING -> canvas.drawCircle(21f, 21f, 7f, Paint(stroke).apply { strokeWidth = 4f })
+            BadgeGlyph.DOT -> canvas.drawCircle(21f, 21f, 5f, white)
+            BadgeGlyph.TARGET -> {
+                canvas.drawCircle(21f, 21f, 8f, stroke); canvas.drawCircle(21f, 21f, 2.5f, white)
+                canvas.drawLine(21f, 9f, 21f, 13f, stroke); canvas.drawLine(21f, 29f, 21f, 33f, stroke)
+                canvas.drawLine(9f, 21f, 13f, 21f, stroke); canvas.drawLine(29f, 21f, 33f, 21f, stroke)
+            }
+            BadgeGlyph.PLAY -> canvas.drawPath(Path().apply {
+                moveTo(17f, 12f); lineTo(29f, 21f); lineTo(17f, 30f); close()
+            }, white)
+            BadgeGlyph.ARROW -> canvas.drawPath(Path().apply {
+                moveTo(21f, 10f); lineTo(29f, 24f); lineTo(21f, 20f); lineTo(13f, 24f); close()
+            }, white)
+            BadgeGlyph.CHECK -> canvas.drawPath(Path().apply {
+                moveTo(13f, 21f); lineTo(18f, 26f); lineTo(29f, 15f)
+            }, Paint(stroke).apply { strokeWidth = 3.5f })
+            BadgeGlyph.GARAGE -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(11f, 19f); lineTo(21f, 11f); lineTo(31f, 19f)
+                    lineTo(31f, 29f); lineTo(11f, 29f); close()
+                }, stroke)
+                canvas.drawRect(16f, 21f, 26f, 29f, stroke)
+                canvas.drawLine(16f, 25f, 26f, 25f, stroke)
+            }
+        }
+        return bitmap
     }
 
     private fun createCircleBadge(

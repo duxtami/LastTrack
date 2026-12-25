@@ -163,6 +163,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -784,6 +785,29 @@ fun MapsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (state.selected == MapProviderId.OPEN_STREET_MAP &&
+                    state.basemap?.id in listOf("osm_satellite", "osm_satellite_hybrid")
+                ) {
+                    val uriHandler = LocalUriHandler.current
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    ) {
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Text(
+                                "Sentinel-2 cloudless by EOX IT Services GmbH · Modified Copernicus Sentinel data 2024",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.clickable { uriHandler.openUri("https://maps.eox.at/") },
+                            )
+                            if (state.basemap?.id == "osm_satellite_hybrid") Text(
+                                "© OpenStreetMap contributors · Rendering © EOX / MapServer",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") },
+                            )
                         }
                     }
                 }
