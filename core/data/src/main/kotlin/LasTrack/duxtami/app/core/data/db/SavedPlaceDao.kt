@@ -21,6 +21,12 @@ interface SavedPlaceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(place: SavedPlaceEntity)
 
+    @Query("SELECT * FROM saved_places WHERE category = 'PARKING' ORDER BY createdAt DESC")
+    suspend fun parking(): List<SavedPlaceEntity>
+
+    @Query("UPDATE saved_places SET isReminderActive = 0 WHERE category = 'PARKING' AND isReminderActive = 1")
+    suspend fun clearParking()
+
     @Update
     suspend fun update(place: SavedPlaceEntity)
 

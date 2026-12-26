@@ -138,6 +138,36 @@ object MapTileSources {
     // 3. 100% Authentic Esri ArcGIS Online Map Services
     // =========================================================================
 
+    // OpenStreetMap does not publish satellite imagery. EOX serves a separate
+    // Copernicus Sentinel-2 mosaic and transparent OSM-derived reference labels.
+    private val EoxTiles = arrayOf("https://tiles.maps.eox.at/wmts/1.0.0/")
+
+    val OsmSatellite = object : OnlineTileSourceBase(
+        "EoxSentinel2024", 0, 13, 256, ".jpg", EoxTiles,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String = baseUrl +
+            IndependentSatelliteSources.imageryPath(MapTileIndex.getZoom(pMapTileIndex),
+                MapTileIndex.getX(pMapTileIndex), MapTileIndex.getY(pMapTileIndex))
+    }
+
+    // Below z14 this endpoint only contains a catalogue grid, never request it there.
+    val OpenAerial = object : OnlineTileSourceBase(
+        "OpenAerialMap", IndependentSatelliteSources.DETAIL_ZOOM, 19, 256, ".png",
+        arrayOf("https://global.imagery.hotosm.org/"),
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String =
+            IndependentSatelliteSources.aerialUrl(MapTileIndex.getZoom(pMapTileIndex),
+                MapTileIndex.getX(pMapTileIndex), MapTileIndex.getY(pMapTileIndex))
+    }
+
+    val OsmSatelliteLabels = object : OnlineTileSourceBase(
+        "EoxOsmLabels", 0, 14, 256, ".png", EoxTiles,
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String = baseUrl +
+            IndependentSatelliteSources.labelsPath(MapTileIndex.getZoom(pMapTileIndex),
+                MapTileIndex.getX(pMapTileIndex), MapTileIndex.getY(pMapTileIndex))
+    }
+
     private val EsriServers = arrayOf(
         "https://server.arcgisonline.com/ArcGIS/rest/services/",
         "https://services.arcgisonline.com/ArcGIS/rest/services/",
@@ -224,7 +254,7 @@ object MapTileSources {
     // Resolvers & Dark Mode Hue-Preserving Matrix
     // =========================================================================
 
-    fun resolve(provider: MapProviderId, basemapId: String?): ITileSource {
+    fun resolve(provider: MapProviderId, basemapId: String?, zoom: Int): ITileSource {
         return when (provider) {
             MapProviderId.GOOGLE_MAPS -> when (basemapId) {
                 "google_hybrid" -> GoogleHybridHD
@@ -236,7 +266,8 @@ object MapTileSources {
                 "osm_topo" -> OsmTopo
                 "osm_cyclosm" -> OsmCyclo
                 "osm_hot" -> OsmHot
-                "osm_satellite", "osm_satellite_hybrid" -> ArcGisWorldImagery
+                "osm_satellite", "osm_satellite_hybrid" ->
+                    if (zoom >= IndependentSatelliteSources.DETAIL_ZOOM) OsmStandard else OsmSatellite
                 else -> OsmStandard
             }
             MapProviderId.MAPBOX -> OsmStandard
@@ -250,7 +281,7 @@ object MapTileSources {
         }
     }
 
-    fun resolveOverlays(provider: MapProviderId, basemapId: String?): List<ITileSource> {
+    fun resolveOverlays(provider: MapProviderId, basemapId: String?, zoom: Int): List<ITileSource> {
         return when (provider) {
             MapProviderId.ARCGIS -> when (basemapId) {
                 "arcgis_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
@@ -258,7 +289,9 @@ object MapTileSources {
                 else -> emptyList()
             }
             MapProviderId.OPEN_STREET_MAP -> when (basemapId) {
-                "osm_satellite_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
+                "osm_satellite", "osm_satellite_hybrid" -> IndependentSatelliteSources
+                    .satelliteLayers(basemapId == "osm_satellite_hybrid", zoom)
+                    .map { if (it == "aerial") OpenAerial else OsmSatelliteLabels }
                 else -> emptyList()
             }
             else -> emptyList()
@@ -279,7 +312,7 @@ object MapTileSources {
             basemapId == "arcgis_dark" ||
             basemapId == "arcgis_hybrid" ||
             basemapId == "mapbox_dark" ||
-            basemapId == "mapbox_satellite"
+            IndependentSatelliteSources.isMapboxSatellite(basemapId)
     }
 
     /**

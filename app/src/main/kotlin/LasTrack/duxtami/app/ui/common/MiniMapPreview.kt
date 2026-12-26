@@ -1,5 +1,12 @@
 package LasTrack.duxtami.app.ui.common
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import LasTrack.duxtami.app.core.model.RouteColorMode
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.parser.RouteColorizer
@@ -60,7 +67,7 @@ private object ThumbnailCache {
  * Loads a local image file off the main thread with safe downsampling so scrolling stays smooth.
  */
 suspend fun decodeSampledBitmap(path: String, reqSizePx: Int = 360): Bitmap? = withContext(Dispatchers.IO) {
-    val cacheKey = "$path@$reqSizePx"
+    val cacheKey = "$path@$reqSizePx:${RouteImageStore.revision.value}"
     ThumbnailCache.fileCache.get(cacheKey)?.let { return@withContext it }
     runCatching {
         val file = File(path)
@@ -127,8 +134,9 @@ fun AsyncLocalThumbnail(
     modifier: Modifier = Modifier,
     reqSizePx: Int = 360,
 ) {
-    val bmp by produceState<Bitmap?>(initialValue = ThumbnailCache.fileCache.get("$imagePath@$reqSizePx"), imagePath, reqSizePx) {
-        if (value == null) value = decodeSampledBitmap(imagePath, reqSizePx)
+    val revision by RouteImageStore.revision.collectAsState()
+    val bmp by produceState<Bitmap?>(null, imagePath, reqSizePx, revision) {
+        value = decodeSampledBitmap(imagePath, reqSizePx)
     }
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         val current = bmp
@@ -215,11 +223,26 @@ fun MiniRoutePreview(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
     val accent = Color(solidColorArgb)
 
-    Canvas(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor),
-    ) {
+    val context = LocalContext.current.applicationContext
+    val city by produceState<String?>(null, geometry) {
+        value = withContext(Dispatchers.IO) {
+            geometry?.segments?.firstOrNull { !it.isEmpty }?.get(0)?.let { NearbyCities.near(context, it) }
+        }
+    }
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(bgColor)) {
+        RouteCanvas(geometry, colorMode, solidColorArgb, gridColor, accent, Modifier.fillMaxWidth().weight(1f))
+        city?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp))
+        }
+    }
+}
+
+@Composable
+private fun RouteCanvas(geometry: RouteGeometry?, colorMode: RouteColorMode, solidColorArgb: Int,
+                        gridColor: Color, accent: Color, modifier: Modifier) {
+    Canvas(modifier) {
         val w = size.width
         val h = size.height
         val pad = size.minDimension * 0.16f

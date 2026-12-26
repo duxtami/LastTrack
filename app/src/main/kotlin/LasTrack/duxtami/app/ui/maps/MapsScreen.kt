@@ -2,6 +2,8 @@
 
 package LasTrack.duxtami.app.ui.maps
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.map.MapAvailability
 import LasTrack.duxtami.app.core.model.AppPreferences
@@ -163,6 +165,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -260,6 +263,7 @@ fun MapsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isGlassNav = LocalIsGlassNavBar.current
+    val recordingInset = if (isGlassNav) 92.dp else 16.dp
     val glassConfig = LocalGlassEffectConfig.current
     val useGlassPills = isGlassNav && isGlassAllowed()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -491,8 +495,8 @@ fun MapsScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         if (state.selectedAvailability is MapAvailability.Ready) {
             if (state.selected == MapProviderId.MAPBOX) {
-                val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }
-                if (token.isBlank()) {
+                val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
+                if (!MapboxRequests.validToken(token)) {
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -521,6 +525,7 @@ fun MapsScreen(
                         selectedPlace = selectedPlace,
                         preferences = state.preferences,
                         onCreated = { activeMapbox = it },
+                        onSetup = { showMapboxSetup = true },
                         onCameraChanged = viewModel::onCameraMoved,
                         onAutoFitConsumed = viewModel::consumeAutoFit,
                         onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
@@ -788,6 +793,36 @@ fun MapsScreen(
                     }
                 }
 
+                if (state.selected == MapProviderId.OPEN_STREET_MAP &&
+                    state.basemap?.id in listOf("osm_satellite", "osm_satellite_hybrid")
+                ) {
+                    val uriHandler = LocalUriHandler.current
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    ) {
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            if (state.cameraState.zoom >= IndependentSatelliteSources.DETAIL_ZOOM) {
+                                Text("© OpenAerialMap contributors where available · OSM streets in gaps",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.clickable { uriHandler.openUri("https://imagery.hotosm.org/") })
+                                Text("© OpenStreetMap contributors",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") })
+                            } else Text(
+                                "Sentinel-2 cloudless by EOX IT Services GmbH · Modified Copernicus Sentinel data 2024",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.clickable { uriHandler.openUri("https://maps.eox.at/") },
+                            )
+                            if (state.basemap?.id == "osm_satellite_hybrid" && state.cameraState.zoom < 15) Text(
+                                "© OpenStreetMap contributors · Rendering © EOX / MapServer",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") },
+                            )
+                        }
+                    }
+                }
+
                 // Route-Exact Turn-by-Turn Navigation Banner (strictly follows user's own route polyline!)
                 val activePlan = state.directionsPlan
                 if (state.isNavigating && activePlan != null) {
@@ -1008,11 +1043,18 @@ fun MapsScreen(
                 }
             }
 
+            // Reserve only the visible dashboard. On short screens these controls scroll.
+            val density = LocalDensity.current
+            var dashboardHeight by remember { mutableStateOf(0.dp) }
+            val expanded = state.recordingStatus != RecordingStatus.IDLE && !state.isRecordingMinimized
+            val bottomControls = if (expanded) dashboardHeight + 8.dp else 72.dp
             // --- Right Map Controls ---
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 16.dp),
+                    .navigationBarsPadding()
+                    .padding(top = 64.dp, end = 16.dp, bottom = recordingInset + bottomControls)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -1380,7 +1422,7 @@ fun MapsScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = 16.dp, bottom = 92.dp)
+                        .padding(end = 16.dp, bottom = recordingInset)
                         .size(56.dp),
                 ) {
                     Icon(
@@ -1410,7 +1452,7 @@ fun MapsScreen(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .navigationBarsPadding()
-                            .padding(end = 16.dp, bottom = 92.dp),
+                            .padding(end = 16.dp, bottom = recordingInset),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1447,12 +1489,13 @@ fun MapsScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 90.dp)
+                        .padding(start = 14.dp, end = 14.dp, bottom = recordingInset)
                         .fillMaxWidth()
-                        .widthIn(max = 580.dp),
+                        .widthIn(max = 580.dp)
+                        .onSizeChanged { dashboardHeight = with(density) { it.height.toDp() } },
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         // Header Row: Recording Status + Point Count + GPS Accuracy + Minimize Button
@@ -2098,11 +2141,16 @@ fun MapsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.setParkedBike(bikeNoteInput)
+                        val note = bikeNoteInput
                         showParkBikeDialog = false
+                        scope.launch {
+                            val saved = viewModel.setParkedBike(note)
+                            Toast.makeText(context, if (saved) "Parking saved in Places" else
+                                "Couldn’t save parking. Wait for a precise fix and retry.", Toast.LENGTH_LONG).show()
+                        }
                     },
                 ) {
-                    Text("Set Reminder")
+                    Text("Save parking")
                 }
             },
             dismissButton = {
@@ -2268,6 +2316,7 @@ fun LiveMapView(
     val recHeadDrawable = remember(context) { BitmapDrawable(context.resources, MapMarkerArt.createRecordingHead(context)) }
 
     val dynamicOverlayFolder = remember { FolderOverlay() }
+    val arrowFolder = remember { FolderOverlay() }
     val routeOverlayFolder = remember { FolderOverlay() }
     val poiOverlayFolder = remember { FolderOverlay() }
     val labelTilesOverlays = remember { mutableListOf<TilesOverlay>() }
@@ -2407,6 +2456,7 @@ fun LiveMapView(
             overlays.add(poiOverlayFolder)
             overlays.add(routeOverlayFolder)
             overlays.add(dynamicOverlayFolder)
+            overlays.add(arrowFolder)
 
             onMapCreated(this)
         }
@@ -2505,12 +2555,18 @@ fun LiveMapView(
     }
 
     // Tile Source, Dark Filter, Overlays & Live Places sync
-    LaunchedEffect(provider, basemapId) {
+    val aerial = provider == MapProviderId.OPEN_STREET_MAP &&
+        basemapId in listOf("osm_satellite", "osm_satellite_hybrid")
+    val zoom = initialCamera.zoom.toInt()
+    val detail = aerial && zoom >= IndependentSatelliteSources.DETAIL_ZOOM
+    val layers = MapTileSources.resolveOverlays(provider, basemapId, zoom.coerceAtMost(19))
+    LaunchedEffect(provider, basemapId, detail, layers) {
         if (isDisposed) return@LaunchedEffect
         runCatching {
-            val tileSource = MapTileSources.resolve(provider, basemapId)
+            val tileSource = MapTileSources.resolve(provider, basemapId, zoom)
             AppLogger.i("Map", "Provider=$provider basemap=${basemapId ?: "default"} tileSource=${tileSource.name()}")
-            mapView.setTileSource(tileSource)
+            mapView.maxZoomLevel = if (aerial) 19.0 else 21.0
+            if (mapView.tileProvider.tileSource != tileSource) mapView.setTileSource(tileSource)
             mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
 
             val darkFilter = if (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark") {
@@ -2534,9 +2590,13 @@ fun LiveMapView(
             }
             labelTilesOverlays.clear()
 
-            val overlaysToAdd = MapTileSources.resolveOverlays(provider, basemapId)
-            overlaysToAdd.forEach { overlaySource ->
+            layers.forEach { overlaySource ->
                 val tileProvider = MapTileProviderBasic(context, overlaySource)
+                // Secondary layers need their own redraw notification after asynchronous downloads.
+                tileProvider.tileRequestCompleteHandlers.addAll(mapView.tileProvider.tileRequestCompleteHandlers)
+                if (overlaySource === MapTileSources.OpenAerial) {
+                    tileProvider.setTileLoadFailureImage(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                }
                 val newOverlay = TilesOverlay(tileProvider, context).apply {
                     loadingBackgroundColor = android.graphics.Color.TRANSPARENT
                     loadingLineColor = android.graphics.Color.TRANSPARENT
@@ -2635,7 +2695,7 @@ fun LiveMapView(
         preferences.routeLineWidth, preferences.routeLineStyle,
         preferences.routeColorMode, preferences.routeLineColor,
         preferences.showStartEndMarkers, preferences.showWaypoints,
-        startMarkerDrawable, endMarkerDrawable, waypointMarkerDrawable,
+        startMarkerDrawable, endMarkerDrawable, waypointMarkerDrawable, parkingMarkerDrawable,
     ) {
         routeOverlayFolder.items.clear()
         val density = context.resources.displayMetrics.density
@@ -2704,39 +2764,6 @@ fun LiveMapView(
                 }
             }
 
-            // Directional forward travel arrows (A -> B) when RouteLineStyle.ARROWS is selected
-            if (preferences.routeLineStyle == RouteLineStyle.ARROWS && allPoints.size >= 2) {
-                val arrowDrawable = BitmapDrawable(
-                    context.resources,
-                    MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor),
-                )
-                val totalDist = allPoints.zipWithNext().sumOf { (a, b) ->
-                    GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                }
-                val spacing = (totalDist / 18.0).coerceIn(55.0, 2000.0)
-                var acc = spacing * 0.5
-                for (i in 0 until allPoints.size - 1) {
-                    val a = allPoints[i]
-                    val b = allPoints[i + 1]
-                    val d = GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                    acc += d
-                    if (acc >= spacing && d >= 1.0) {
-                        val bearing = GeoMath.bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
-                        routeOverlayFolder.add(
-                            Marker(mapView).apply {
-                                position = OsmGeoPoint((a.latitude + b.latitude) * 0.5, (a.longitude + b.longitude) * 0.5)
-                                icon = arrowDrawable
-                                rotation = bearing.toFloat()
-                                isFlat = true
-                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                infoWindow = null
-                            }
-                        )
-                        acc = 0.0
-                    }
-                }
-            }
-
             if (preferences.showStartEndMarkers) {
                 val startPt = allPoints.first()
                 val endPt = allPoints.last()
@@ -2765,11 +2792,39 @@ fun LiveMapView(
                             position = OsmGeoPoint(wp.latitude, wp.longitude)
                             title = wp.name
                             snippet = wp.description
-                            icon = waypointMarkerDrawable
+                            icon = if (wp.name == "Parked Bike") parkingMarkerDrawable else waypointMarkerDrawable
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         }
                     )
                 }
+            }
+        }
+        mapView.invalidate()
+    }
+
+    LaunchedEffect(initialCamera, geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
+        provider, basemapId, preferences.routeLineStyle, preferences.routeLineColor) {
+        val dm = context.resources.displayMetrics
+        val tileDp = if (provider == MapProviderId.GOOGLE_MAPS) 512.0 / dm.density else 256.0
+        val heads = if (preferences.routeLineStyle == RouteLineStyle.ARROWS) visibleArrows(
+            initialCamera, tileDp, maxOf(dm.widthPixels, dm.heightPixels).toDouble() / dm.density,
+            geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
+        ) else emptyList()
+        if (isDisposed) return@LaunchedEffect
+        arrowFolder.items.clear()
+        if (heads.isNotEmpty()) {
+            val bitmap = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
+            heads.forEach { head ->
+                arrowFolder.add(Marker(mapView).apply {
+                    position = OsmGeoPoint(head.latitude, head.longitude)
+                    icon = BitmapDrawable(context.resources, bitmap)
+                    // osmdroid draws flat markers with negative mBearing on a rotated canvas.
+                    rotation = -head.bearing.toFloat()
+                    isFlat = true
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    infoWindow = null
+                    setOnMarkerClickListener { _, _ -> false }
+                })
             }
         }
         mapView.invalidate()

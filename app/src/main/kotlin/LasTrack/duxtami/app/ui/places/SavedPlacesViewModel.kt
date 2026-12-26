@@ -169,6 +169,7 @@ class SavedPlacesViewModel @Inject constructor(
             iconKey = iconKey,
             iconColor = iconColor,
         )
+        if (category == PlaceCategory.PARKING) return recordingManager.markParking(place)
         repository.savePlace(place)
         return true
     }
@@ -207,6 +208,8 @@ class SavedPlacesViewModel @Inject constructor(
         }
 
         val updated = existing.copy(
+            isReminderActive = category == PlaceCategory.PARKING && existing.isReminderActive,
+            reminderNote = if (category == PlaceCategory.PARKING) description?.ifBlank { null } else null,
             name = name.trim().ifEmpty { existing.name },
             latitude = lat,
             longitude = lon,
@@ -217,6 +220,9 @@ class SavedPlacesViewModel @Inject constructor(
             iconKey = iconKey,
             iconColor = iconColor,
         )
+        if (category == PlaceCategory.PARKING && existing.category != PlaceCategory.PARKING) {
+            return recordingManager.markParking(updated)
+        }
         repository.savePlace(updated)
         return true
     }

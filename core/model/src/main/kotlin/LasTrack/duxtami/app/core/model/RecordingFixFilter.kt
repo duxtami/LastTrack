@@ -3,7 +3,6 @@ package LasTrack.duxtami.app.core.model
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -18,26 +17,53 @@ data class RecordingFix(
 class RecordingFixFilter {
     private var previous: RecordingFix? = null
 
-    fun reset() { previous = null }
+    var lastObservation = 0L
+        private set
+    var startsSegment = false
+        private set
+
+    fun reset() {
+        previous = null
+        lastObservation = 0L
+        startsSegment = false
+    }
 
     fun accept(fix: RecordingFix, nowNanos: Long): Boolean {
-        if (!fix.latitude.isFinite() || !fix.longitude.isFinite() ||
-            fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0 ||
-            !fix.accuracyMeters.isFinite() || fix.accuracyMeters <= 0f || fix.accuracyMeters > 35f ||
-            nowNanos - fix.elapsedRealtimeNanos !in 0L..10_000_000_000L
+        startsSegment = false
+        if (fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0 ||
+            !fix.accuracyMeters.isFinite() || fix.accuracyMeters <= 0f || fix.accuracyMeters > 25f ||
+            fix.elapsedRealtimeNanos <= lastObservation ||
+            nowNanos - fix.elapsedRealtimeNanos !in 0L..5_000_000_000L
         ) return false
         val last = previous
-        if (last != null) {
-            val seconds = (fix.elapsedRealtimeNanos - last.elapsedRealtimeNanos) / 1_000_000_000.0
-            if (seconds <= 0.0) return false
+        // Measure signal loss from observations, not retained points: a long stop is not a dropout.
+        val gap = last != null && fix.elapsedRealtimeNanos - lastObservation > 30_000_000_000L
+        if (last != null && !gap) {
+            val seconds = (fix.elapsedRealtimeNanos - last.elapsedRealtimeNanos) / 1e9
+            if (seconds < 0.45) return false
             val distance = distanceMeters(last, fix)
-            if (distance / seconds > 90.0) return false
-            val moving = (fix.speedMetersPerSecond ?: 0f) >= 0.7f
-            val threshold = if (moving) max(1.5, min(5.0, fix.accuracyMeters * 0.25))
-                else max(3.0, min(12.0, max(fix.accuracyMeters, last.accuracyMeters) * 0.6))
+            val uncertainty = max(fix.accuracyMeters, last.accuracyMeters).toDouble()
+            val speed = fix.speedMetersPerSecond?.takeIf { it in 0f..90f }?.toDouble()
+            val previousSpeed = last.speedMetersPerSecond?.takeIf { it in 0f..90f }?.toDouble()
+            // Reject isolated multipath spikes even below the absolute vehicle speed cap.
+            val plausibleSpeed = if (speed != null) max(speed, previousSpeed ?: speed) + 5.0
+                else max(35.0, (previousSpeed ?: 0.0) + 10.0)
+            if (distance > 90.0 * seconds ||
+                distance > plausibleSpeed * seconds + 1.5 * uncertainty) return false
+            if (seconds < 5 && fix.accuracyMeters > max(12f, last.accuracyMeters * 2.5f)) return false
+
+            lastObservation = fix.elapsedRealtimeNanos
+            val threshold = when {
+                speed == null -> (uncertainty * 0.75).coerceIn(2.5, 15.0)
+                speed < 0.45 -> (uncertainty * 1.4).coerceIn(4.0, 30.0)
+                speed < 2.5 -> (uncertainty * 0.32).coerceIn(1.4, 5.0)
+                else -> (uncertainty * 0.22).coerceIn(1.5, 4.0)
+            }
             if (distance < threshold) return false
         }
+        startsSegment = gap
         previous = fix
+        lastObservation = fix.elapsedRealtimeNanos
         return true
     }
 

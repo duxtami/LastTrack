@@ -126,7 +126,6 @@ fun RouteListItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isShownOnMap: Boolean = false,
-    previewMode: LasTrack.duxtami.app.core.model.ListPreviewMode = LasTrack.duxtami.app.core.model.ListPreviewMode.MINI_MAP,
     geometry: LasTrack.duxtami.app.core.model.RouteGeometry? = null,
     customImagePath: String? = null,
     routeColorMode: LasTrack.duxtami.app.core.model.RouteColorMode = LasTrack.duxtami.app.core.model.RouteColorMode.SOLID,
@@ -151,7 +150,7 @@ fun RouteListItem(
         leadingContent = {
             val thumbModifier = Modifier.size(60.dp)
             when {
-                previewMode == LasTrack.duxtami.app.core.model.ListPreviewMode.CUSTOM_IMAGE && !customImagePath.isNullOrBlank() -> {
+                !customImagePath.isNullOrBlank() -> {
                     AsyncLocalThumbnail(
                         imagePath = customImagePath,
                         contentDescription = route.name,
@@ -164,13 +163,6 @@ fun RouteListItem(
                         colorMode = routeColorMode,
                         solidColorArgb = routeLineColor,
                         modifier = thumbModifier,
-                    )
-                }
-                !customImagePath.isNullOrBlank() -> {
-                    AsyncLocalThumbnail(
-                        imagePath = customImagePath,
-                        contentDescription = route.name,
-                        modifier = thumbModifier.clip(RoundedCornerShape(14.dp)),
                     )
                 }
                 else -> FormatBadge(route.format, isRecorded = isRecorded)

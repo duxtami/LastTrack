@@ -100,4 +100,42 @@ class CoordinateParserTest {
         assertEquals(28.6129, parsed!!.latitude, 0.0001)
         assertEquals(77.2295, parsed.longitude, 0.0001)
     }
+
+    @Test fun shortLinkResolvesOnlyTrustedRedirects() {
+        val short = "https://maps.app.goo.gl/xyz"
+        val parsed = CoordinateParser.resolve("The park\n$short") {
+            "https://google.com/maps/place/City+Park/@20,20,16z/data=!3d28.7!4d77.1"
+        }!!
+        assertEquals("City Park", parsed.suggestedName)
+        assertEquals(28.7, parsed.latitude, 0.0001)
+        for (unsafe in listOf("http://maps.google.com", "https://maps.google.com.evil.org",
+            "https://maps.google.com@localhost", "https://maps.google.com:8443", "//127.0.0.1/")) {
+            var calls = 0
+            assertEquals(null, CoordinateParser.resolve(short) { calls++; unsafe })
+            assertEquals(1, calls)
+        }
+        assertEquals(null, CoordinateParser.resolve(short) { throw java.io.IOException() })
+        assertEquals(null, CoordinateParser.resolve(short) { short })
+    }
+
+    @Test fun rejectsAmbiguousTargetsAndNamesWithoutPins() {
+        for (text in listOf("geo:0,0?q=Cafe", "geo:91,22", "https://google.com/maps/dir/1,2/3,4",
+            "https://google.com/maps/place/Shop/@1,2,15z", "https://google.com/maps?q=%zz",
+            "https://google.com/maps?q=1,2&query=3,4", "https://example.org/?q=1,2", "1,2 or 3,4")) {
+            assertEquals(text, null, CoordinateParser.resolve(text) { null })
+        }
+        assertEquals("India Gate", CoordinateParser.parse("geo:0,0?q=28.6,77.2(India+Gate)")?.suggestedName)
+    }
+
+    @Test fun shortShareWithAddressAndOpaqueIdOffersSearchWithoutInventingAPin() {
+        var query: String? = null
+        var calls = 0
+        val result = CoordinateParser.resolve("https://maps.app.goo.gl/test", onPlaceQuery = { query = it }) {
+            calls++
+            "https://www.google.com/maps/place/City+Museum,+Main+St/data=!4m2!3m1!1s0x11:0x22?ll=1,2"
+        }
+        assertEquals(null, result)
+        assertEquals(1, calls)
+        assertEquals("City Museum, Main St", query)
+    }
 }

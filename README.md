@@ -107,12 +107,23 @@ Shared Google Maps links resolve coordinates and can be inspected on the selecte
 
 Offline region downloads, route editing, elevation charts, format conversion on export, and cloud sync.
 
+## Satellite imagery
+OpenStreetMap does not supply satellite photos. Its independent Satellite / Aerial view uses [EOX Sentinel-2 cloudless 2024](https://maps.eox.at/) for regional context through zoom 13 (10 m mosaic, non-commercial use). At zoom 14–19 it shows [OpenAerialMap contributor imagery](https://docs.imagery.hotosm.org/usage/using-imagery/) over [OpenStreetMap streets](https://www.openstreetmap.org/copyright). High-resolution coverage is local. Where OpenAerialMap has no imagery, the attributed street map remains visible. Hybrid adds EOX labels through z14. The provider stays selected. No keys are borrowed from another provider.
+
+Mapbox uses native Satellite and Satellite Streets styles. If the SDK reports a rate limit, wait at least one minute before manually retrying. Check token or style permissions for authorization errors. The app does not switch providers on your behalf.
+
+## Route cards, parking and shared places
+
+A saved route image takes precedence. Otherwise the Home card uses recorded geometry and an offline nearby city label when available. The city index is adapted from [GeoNames cities15000](https://download.geonames.org/export/dump/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retaining coordinates, population and name.
+
+Parking uses existing Places rows and explicit parking marks made while recording are also stored as GPX waypoints. Dismissing the current reminder keeps the saved place and historical pins. Google Maps links can be shared as text or opened directly. LastTrack follows only allowlisted HTTPS map redirects and never reads the page HTML. For a named place without a pin, choose Save to Places to search by address and confirm a match. For an opaque ID or inaccessible short link, share the pin coordinates instead.
+
 ## Mapbox and real 3D
 
 Open **Settings → Mapbox & Studio** and enter your own public `pk.` access token.
 Optionally enter a published `mapbox://styles/username/style-id` URI and select the Studio basemap.
 The 3D control uses native camera pitch, DEM terrain and buildings with the Mapbox renderer.
-Standard, Dark, Outdoors and Satellite Streets styles are included. Mapbox requires network access
+Standard, Dark, Outdoors, Satellite and Satellite Streets styles are included. Mapbox requires network access
 and a valid account token; it is not silently replaced with raster tiles when disconnected.
 
 ## GitHub builds
