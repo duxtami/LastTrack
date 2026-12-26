@@ -96,4 +96,13 @@ class RouteDirectionsAndColorizerTest {
         assertEquals("google_dark", prefs.basemapFor(MapProviderId.GOOGLE_MAPS))
         assertEquals("osm_satellite", prefs.basemapFor(MapProviderId.OPEN_STREET_MAP))
     }
+
+    @Test fun legacyParkingPinAndNoteSurviveSavingAndReopening() {
+        val geometry = buildLShapedRoute()
+        val parking = GeoWaypoint(28.611, 77.209, "Parked Bike", "B2")
+        val bytes = java.io.ByteArrayOutputStream()
+        RouteBinaryCodec.write(bytes, geometry.segments, geometry.waypoints + parking)
+        val restored = RouteBinaryCodec.read(bytes.toByteArray().inputStream())
+        assertEquals(geometry.waypoints + parking, restored.waypoints)
+    }
 }

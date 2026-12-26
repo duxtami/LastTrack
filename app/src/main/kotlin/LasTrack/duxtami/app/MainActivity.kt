@@ -84,7 +84,6 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val action = intent.action
-        val type = intent.type
 
         // 1. Direct map file share / open (GPX, KML, KMZ, GeoJSON) via Share Sheet or file manager
         if (action == Intent.ACTION_SEND_MULTIPLE) {
@@ -113,12 +112,7 @@ class MainActivity : ComponentActivity() {
         } else if (action == Intent.ACTION_VIEW) {
             val dataUri = intent.data
             if (dataUri != null) {
-                val path = dataUri.path?.lowercase().orEmpty()
-                val isMapFile = dataUri.scheme in listOf("content", "file") || path.endsWith(".gpx") || path.endsWith(".kml") ||
-                    path.endsWith(".kmz") || path.endsWith(".geojson") ||
-                    type?.contains("gpx") == true || type?.contains("kml") == true ||
-                    type?.contains("kmz") == true || type?.contains("octet-stream") == true
-                if (isMapFile) {
+                if (dataUri.scheme in listOf("content", "file")) {
                     mainViewModel.setSharedFileUri(dataUri.toString())
                     return
                 }
@@ -129,7 +123,8 @@ class MainActivity : ComponentActivity() {
         val text = when (action) {
             Intent.ACTION_SEND -> {
                 intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.let { it.text?.toString() ?: it.uri?.toString() }
+                    ?: intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.toString()
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             }
             Intent.ACTION_VIEW -> {

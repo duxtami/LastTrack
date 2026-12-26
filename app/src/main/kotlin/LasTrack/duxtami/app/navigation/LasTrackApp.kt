@@ -2,6 +2,7 @@
 
 package LasTrack.duxtami.app.navigation
 
+import androidx.compose.foundation.layout.consumeWindowInsets
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.NavBarStyle
@@ -307,7 +308,7 @@ fun LasTrackApp(
                             .padding(
                                 start = 16.dp,
                                 end = 16.dp,
-                                bottom = if (showNav) 96.dp else 16.dp,
+                                bottom = if (isOnMapsTab) 166.dp else if (showNav) 96.dp else 16.dp,
                             ),
                     )
                 }
@@ -317,7 +318,7 @@ fun LasTrackApp(
             Scaffold(
                 modifier = Modifier.weight(1f),
                 contentWindowInsets = WindowInsets(0),
-                snackbarHost = { SnackbarHost(snackbar) },
+                snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (isOnMapsTab) 84.dp else 0.dp)) },
                 bottomBar = {
                     if (!wide && showNav) {
                         NavigationBar {
@@ -339,7 +340,7 @@ fun LasTrackApp(
                     wide -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     else -> Modifier
                 }
-                Box(Modifier.fillMaxSize().padding(padding).then(insetModifier)) {
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(insetModifier)) {
                     AppNavHost(
                         navController = navController,
                         onImportClick = launchImport,

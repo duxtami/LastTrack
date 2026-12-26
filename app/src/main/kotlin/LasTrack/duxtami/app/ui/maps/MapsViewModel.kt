@@ -197,7 +197,7 @@ class MapsViewModel @Inject constructor(
         savedPlacesRepository.observeAll(),
         isLoadingPoisState,
     ) { pois, saved, loading ->
-        PoiStateBundle(pois, saved.filter { it.showOnMap }, loading)
+        PoiStateBundle(pois, saved.filter { it.showOnMap && !(it.category == PlaceCategory.PARKING && it.isReminderActive) }, loading)
     }
 
     private val navBundleFlow = combine(
@@ -373,7 +373,7 @@ class MapsViewModel @Inject constructor(
         return recordingManager.stopAndSave(name, desc)
     }
 
-    fun setParkedBike(note: String = "Parked Bike"): ParkedBikeReminder? =
+    suspend fun setParkedBike(note: String): Boolean =
         recordingManager.setParkedBike(note)
 
     fun clearParkedBike() = recordingManager.clearParkedBike()
@@ -396,8 +396,7 @@ class MapsViewModel @Inject constructor(
         description: String? = null,
     ) {
         viewModelScope.launch {
-            savedPlacesRepository.savePlace(
-                SavedPlace(
+            val place = SavedPlace(
                     id = java.util.UUID.randomUUID().toString(),
                     name = name.trim().ifEmpty { "Saved Location" },
                     latitude = latitude,
@@ -410,7 +409,8 @@ class MapsViewModel @Inject constructor(
                     createdAt = System.currentTimeMillis(),
                     showOnMap = true,
                 )
-            )
+            if (category == PlaceCategory.PARKING) recordingManager.markParking(place)
+            else savedPlacesRepository.savePlace(place)
         }
     }
 }

@@ -2,6 +2,7 @@
 
 package LasTrack.duxtami.app.ui.places
 
+import LasTrack.duxtami.app.ui.common.LastTrackSegments
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.GeoPoint
@@ -158,6 +159,7 @@ fun SavedPlacesScreen(
     var actionPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var placeToDelete by remember { mutableStateOf<SavedPlace?>(null) }
 
+    var sharedImport by remember { mutableStateOf(false) }
     var initialCoords by remember { mutableStateOf<String?>(null) }
     var initialName by remember { mutableStateOf<String?>(null) }
 
@@ -177,6 +179,9 @@ fun SavedPlacesScreen(
 
     LaunchedEffect(sharedPlaceInput) {
         if (!sharedPlaceInput.isNullOrBlank()) {
+            sharedImport = true
+            viewModel.setFilter(null)
+            viewModel.setSearchQuery("")
             initialCoords = sharedPlaceInput
             initialName = ""
             showAddDialog = true
@@ -250,37 +255,14 @@ fun SavedPlacesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
-                    selected = state.selectedFilter == null,
-                    onClick = { viewModel.setFilter(null) },
-                    shape = CircleShape,
-                    label = { Text(stringResource(R.string.all_categories)) },
-                )
-                FilterChip(
-                    selected = state.selectedFilter == FILTER_ON_MAP,
-                    onClick = {
-                        viewModel.setFilter(if (state.selectedFilter == FILTER_ON_MAP) null else FILTER_ON_MAP)
-                    },
-                    shape = CircleShape,
-                    label = { Text("On Map") },
-                )
-                state.availableCategories.forEach { cat ->
-                    val active = state.selectedFilter == cat.name || state.selectedFilter == cat.displayName
-                    FilterChip(
-                        selected = active,
-                        onClick = { viewModel.setFilter(if (active) null else cat.name) },
-                        shape = CircleShape,
-                        label = { Text(cat.displayName) },
-                    )
-                }
-                state.availableCustomLabels.forEach { customLabel ->
-                    val active = state.selectedFilter.equals(customLabel, ignoreCase = true)
-                    FilterChip(
-                        selected = active,
-                        onClick = { viewModel.setFilter(if (active) null else customLabel) },
-                        shape = CircleShape,
-                        label = { Text(customLabel) },
-                    )
+                val labels = listOf(stringResource(R.string.all_categories), "On Map") +
+                    state.availableCategories.map { it.displayName } + state.availableCustomLabels
+                val filters = listOf(null, FILTER_ON_MAP) +
+                    state.availableCategories.map { it.name } + state.availableCustomLabels
+                val selected = filters.indexOfFirst { it.equals(state.selectedFilter, ignoreCase = true) }
+                    .takeIf { it >= 0 } ?: labels.indexOf(state.selectedFilter.orEmpty())
+                LastTrackSegments(labels, selected) { index ->
+                    viewModel.setFilter(if (index == selected) null else filters[index])
                 }
                 // Pencil button at the end of chips to manage / add / remove filter chips
                 Surface(
@@ -480,7 +462,7 @@ fun SavedPlacesScreen(
             submitLabel = stringResource(R.string.save_location_button),
             initialCoords = initialCoords,
             initialName = initialName,
-            initialCategory = PlaceCategory.PARKING,
+            initialCategory = if (sharedImport) PlaceCategory.FAVORITE else PlaceCategory.PARKING,
             initialCustomLabel = null,
             initialDesc = "",
             initialImageUri = null,
@@ -489,6 +471,7 @@ fun SavedPlacesScreen(
             availableCustomLabels = state.availableCustomLabels,
             onDismiss = {
                 showAddDialog = false
+                sharedImport = false
                 initialCoords = null
                 initialName = null
             },
@@ -508,8 +491,11 @@ fun SavedPlacesScreen(
                 scope.launch {
                     val ok = viewModel.addPlaceAsync(name, coords, category, customLabel, desc, imgUri, iconKey, iconColor)
                     if (ok) {
+                        viewModel.setFilter(null)
+                        viewModel.setSearchQuery("")
                         Toast.makeText(context, R.string.place_saved_success, Toast.LENGTH_SHORT).show()
                         showAddDialog = false
+                        sharedImport = false
                         initialCoords = null
                         initialName = null
                     } else {
@@ -529,7 +515,7 @@ fun SavedPlacesScreen(
             initialName = place.name,
             initialCategory = place.category,
             initialCustomLabel = place.customLabel,
-            initialDesc = place.description.orEmpty(),
+            initialDesc = (place.description ?: place.reminderNote).orEmpty(),
             initialImageUri = place.imagePath,
             initialIconKey = place.iconKey,
             initialIconColor = place.iconColor,
@@ -728,7 +714,7 @@ fun SavedPlaceRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            place.description?.takeIf { it.isNotBlank() }?.let { note ->
+            (place.reminderNote ?: place.description)?.takeIf { it.isNotBlank() }?.let { note ->
                 Text(
                     text = note,
                     style = MaterialTheme.typography.bodySmall,
@@ -1207,16 +1193,14 @@ fun PlaceFormBottomSheet(
     LaunchedEffect(initialCoords) {
         if (!initialCoords.isNullOrBlank()) {
             isResolvingUrl = true
-            scope.launch {
-                val parsed = CoordinateParser.resolveAndParse(initialCoords)
-                if (parsed != null) {
-                    coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
-                    if (name.isBlank() && !parsed.suggestedName.isNullOrBlank()) {
-                        name = parsed.suggestedName.orEmpty()
-                    }
-                }
-                isResolvingUrl = false
+            val parsed = CoordinateParser.resolveAndParse(initialCoords)
+            if (coordinatesInput == initialCoords && parsed != null) {
+                coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
+                if (name.isBlank()) name = parsed.suggestedName.orEmpty()
+            } else if (parsed == null) {
+                Toast.makeText(context, "Couldn’t identify one pin. Check your connection or paste coordinates.", Toast.LENGTH_LONG).show()
             }
+            isResolvingUrl = false
         }
     }
 
@@ -1536,7 +1520,7 @@ fun PlaceFormBottomSheet(
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = coordinatesInput.isNotBlank(),
+                enabled = !isResolvingUrl && coordinatesInput.isNotBlank(),
             ) {
                 Text(submitLabel)
             }

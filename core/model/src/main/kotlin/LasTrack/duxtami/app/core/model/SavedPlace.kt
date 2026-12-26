@@ -37,3 +37,27 @@ data class SavedPlace(
     val displayCategory: String
         get() = if (!customLabel.isNullOrBlank()) customLabel else category.displayName
 }
+
+/** Reuse a nearby parking record, preserving all user media and custom fields. */
+fun parkingUpdate(incoming: SavedPlace, existing: List<SavedPlace>, fromMap: Boolean): SavedPlace {
+    require(incoming.category == PlaceCategory.PARKING)
+    val nearby = existing.filter { it.category == PlaceCategory.PARKING }.map {
+        val dy = (it.latitude - incoming.latitude) * 111_320
+        val dx = (it.longitude - incoming.longitude) * 111_320 * kotlin.math.cos(Math.toRadians(incoming.latitude))
+        it to kotlin.math.hypot(dx, dy)
+    }.filter { it.second <= 15 }.minByOrNull { it.second }?.first
+    val prior = nearby ?: existing.firstOrNull {
+        fromMap && it.id.startsWith("lasttrack-current-parking-") && it.category == PlaceCategory.PARKING &&
+            it.name == "Parked Bike"
+    }
+    return when {
+        prior == null -> incoming.copy(isReminderActive = true)
+        fromMap -> prior.copy(latitude = incoming.latitude, longitude = incoming.longitude,
+            isReminderActive = true, reminderNote = incoming.reminderNote, showOnMap = true)
+        else -> incoming.copy(id = prior.id, createdAt = prior.createdAt, isReminderActive = true,
+            description = incoming.description ?: prior.description, imagePath = incoming.imagePath ?: prior.imagePath,
+            iconKey = incoming.iconKey ?: prior.iconKey, iconColor = incoming.iconColor ?: prior.iconColor)
+    }
+}
+
+fun SavedPlace.parkingWaypoint() = GeoWaypoint(latitude, longitude, "Parked Bike", reminderNote ?: description ?: name)

@@ -2,6 +2,7 @@
 
 package LasTrack.duxtami.app.ui.routes
 
+import LasTrack.duxtami.app.ui.common.LastTrackSegments
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.SourceFormat
@@ -211,9 +212,9 @@ private fun FormatChips(selected: SourceFormat?, onSelect: (SourceFormat?) -> Un
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(stringResource(R.string.filter_all)) })
-        SourceFormat.entries.forEach { format ->
-            FilterChip(selected = selected == format, onClick = { onSelect(format) }, label = { Text(format.displayName) })
-        }
+        LastTrackSegments(
+            listOf(stringResource(R.string.filter_all)) + SourceFormat.entries.map { it.displayName },
+            selected?.let { it.ordinal + 1 } ?: 0,
+        ) { onSelect(SourceFormat.entries.getOrNull(it - 1)) }
     }
 }

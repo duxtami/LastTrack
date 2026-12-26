@@ -1,5 +1,12 @@
 package LasTrack.duxtami.app.ui.maps
 
+import LasTrack.duxtami.app.core.model.SavedPlacesRepository
+import LasTrack.duxtami.app.core.model.PlaceCategory
+import LasTrack.duxtami.app.core.model.SavedPlace
+import LasTrack.duxtami.app.core.model.parkingWaypoint
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.GeoRoute
 import LasTrack.duxtami.app.core.model.GeoSegment
@@ -68,6 +75,7 @@ data class RecordingStats(
 @Singleton
 class TrackRecordingManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val places: SavedPlacesRepository,
     private val routeRepository: RouteRepository,
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + Job())
@@ -85,8 +93,11 @@ class TrackRecordingManager @Inject constructor(
     private val _stats = MutableStateFlow(RecordingStats())
     val stats: StateFlow<RecordingStats> = _stats.asStateFlow()
 
-    private val _parkedBike = MutableStateFlow<ParkedBikeReminder?>(null)
-    val parkedBike: StateFlow<ParkedBikeReminder?> = _parkedBike.asStateFlow()
+    val parkedBike = places.observeAll().map { list ->
+        list.firstOrNull { it.category == PlaceCategory.PARKING && it.isReminderActive }?.let {
+            ParkedBikeReminder(it.latitude, it.longitude, it.reminderNote ?: it.description ?: it.name, it.createdAt)
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val recordedWaypoints = mutableListOf<GeoWaypoint>()
     private var timerJob: Job? = null
@@ -102,22 +113,26 @@ class TrackRecordingManager @Inject constructor(
     private var pendingSegment = false
     private var lastAcceptedLocation: Location? = null
     private var lastGpsFixNanos: Long = 0L
-    private var smoothLat: Double? = null
-    private var smoothLon: Double? = null
+    private var segmentStartNanos = 0L
+    private var recordingEpoch = 0L
     private var updatesStarted = false
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             val nowNanos = SystemClock.elapsedRealtimeNanos()
-            if (nowNanos - loc.elapsedRealtimeNanos !in 0L..15_000_000_000L) return
+            if (nowNanos - loc.elapsedRealtimeNanos !in 0L..5_000_000_000L ||
+                !loc.hasAccuracy() || !loc.accuracy.isFinite() || loc.accuracy <= 0f ||
+                loc.latitude !in -90.0..90.0 || loc.longitude !in -180.0..180.0) return
             val isGps = loc.provider == LocationManager.GPS_PROVIDER
-            if (isGps) {
-                lastGpsFixNanos = loc.elapsedRealtimeNanos
-            } else if (_status.value == RecordingStatus.RECORDING) {
-                // Prevent network/fused fixes from pulling the recorded route sideways when GPS is active
-                val gpsActive = lastGpsFixNanos > 0L && (nowNanos - lastGpsFixNanos) < 12_000_000_000L
-                if (gpsActive || !loc.hasAccuracy() || loc.accuracy > 18f) return
+            if (_status.value == RecordingStatus.RECORDING) {
+                if (loc.elapsedRealtimeNanos < segmentStartNanos) return
+                if (!isGps && (loc.accuracy > 15f ||
+                    (lastGpsFixNanos > 0L && nowNanos - lastGpsFixNanos < 5_000_000_000L))) return
+                appendPoint(loc)
+                return
             }
+            if (loc.accuracy > 50f) return
+            if (isGps && loc.accuracy <= 20f) lastGpsFixNanos = loc.elapsedRealtimeNanos
             val point = GeoPoint(
                 latitude = loc.latitude,
                 longitude = loc.longitude,
@@ -128,9 +143,7 @@ class TrackRecordingManager @Inject constructor(
                 _currentLocation.value = point
             }
 
-            if (_status.value == RecordingStatus.RECORDING) {
-                appendPoint(loc)
-            } else if (loc.hasAccuracy() && (isGps || _stats.value.accuracyMeters == null)) {
+            if (isGps || _stats.value.accuracyMeters == null) {
                 _stats.value = _stats.value.copy(accuracyMeters = loc.accuracy)
             }
         }
@@ -153,10 +166,11 @@ class TrackRecordingManager @Inject constructor(
             if (LocationManager.GPS_PROVIDER in providers) {
                 locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener)
             }
-            if (LocationManager.NETWORK_PROVIDER in providers) {
+            val fused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers
+            if (!fused && LocationManager.NETWORK_PROVIDER in providers) {
                 locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1500L, 0f, locationListener)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
+            if (fused) {
                 locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000L, 0f, locationListener)
             }
             updatesStarted = true
@@ -225,8 +239,9 @@ class TrackRecordingManager @Inject constructor(
         segmentStarts.add(0)
         pendingSegment = false
         lastAcceptedLocation = null
-        smoothLat = null
-        smoothLon = null
+        segmentStartNanos = SystemClock.elapsedRealtimeNanos()
+        recordingEpoch = System.currentTimeMillis()
+        lastGpsFixNanos = 0L
         recordedWaypoints.clear()
         totalDistanceMeters = 0.0
         elevationGainMeters = 0.0
@@ -236,10 +251,8 @@ class TrackRecordingManager @Inject constructor(
         lastTimerTickTime = startTimeMillis
 
         startLocationUpdates()
-        val initialFix = bestLastKnownLocation()
         _recordedPoints.value = emptyList()
         _stats.value = RecordingStats()
-        initialFix?.let(::appendPoint)
 
         startTimer()
         return true
@@ -259,8 +272,8 @@ class TrackRecordingManager @Inject constructor(
             fixFilter.reset()
             lastAcceptedLocation = null
             lastRecordedElevation = null
-            smoothLat = null
-            smoothLon = null
+            segmentStartNanos = SystemClock.elapsedRealtimeNanos()
+            lastGpsFixNanos = 0L
             _status.value = RecordingStatus.RECORDING
             lastTimerTickTime = SystemClock.elapsedRealtime()
             startTimer()
@@ -298,18 +311,6 @@ class TrackRecordingManager @Inject constructor(
         }
 
         val waypointsList = ArrayList(recordedWaypoints)
-        _parkedBike.value?.let { bike ->
-            if (waypointsList.none { it.name == "Parked Bike" }) {
-                waypointsList.add(
-                    GeoWaypoint(
-                        latitude = bike.latitude,
-                        longitude = bike.longitude,
-                        name = "Parked Bike",
-                        description = bike.note,
-                    )
-                )
-            }
-        }
 
         val computedStats = RouteStatsCalculator.calculate(segments, waypointsList.size)
         val id = UUID.randomUUID().toString()
@@ -339,29 +340,40 @@ class TrackRecordingManager @Inject constructor(
         return route
     }
 
-    fun setParkedBike(note: String = "Parked Bike"): ParkedBikeReminder? {
-        val loc = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: getCurrentLocationDirectly() ?: return null
-        val reminder = ParkedBikeReminder(
-            latitude = loc.latitude,
-            longitude = loc.longitude,
-            note = note.trim().ifEmpty { "Parked Bike" },
-            timestamp = System.currentTimeMillis(),
-        )
-        _parkedBike.value = reminder
-        recordedWaypoints.add(
-            GeoWaypoint(
-                latitude = reminder.latitude,
-                longitude = reminder.longitude,
-                name = "Parked Bike",
-                description = reminder.note,
-            )
-        )
-        _stats.value = _stats.value.copy(waypointCount = recordedWaypoints.size)
-        return reminder
+    suspend fun setParkedBike(note: String): Boolean {
+        val fix = bestLastKnownLocation()?.takeIf { it.accuracy <= 25f } ?: return false
+        return markParking(SavedPlace(
+            id = "lasttrack-current-parking-" + UUID.randomUUID(),
+            name = "Parked Bike",
+            category = PlaceCategory.PARKING,
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            reminderNote = note.trim().ifEmpty { null },
+            iconKey = "parking",
+        ), fromMap = true)
+    }
+
+    suspend fun markParking(place: SavedPlace, fromMap: Boolean = false): Boolean {
+        val session = startTimeMillis
+        val recording = status.value != RecordingStatus.IDLE
+        val saved = try {
+            places.markParking(place, fromMap)
+        } catch (e: android.database.sqlite.SQLiteException) {
+            return false
+        }
+        if (recording && session == startTimeMillis && status.value != RecordingStatus.IDLE) {
+            // Snapshot only explicit parking actions made during this recording.
+            val point = saved.parkingWaypoint()
+            recordedWaypoints.removeAll { it.name == "Parked Bike" &&
+                GeoMath.haversineMeters(point.latitude, point.longitude, it.latitude, it.longitude) <= 15 }
+            recordedWaypoints.add(point)
+            _stats.value = _stats.value.copy(waypointCount = recordedWaypoints.size)
+        }
+        return true
     }
 
     fun clearParkedBike() {
-        _parkedBike.value = null
+        scope.launch { places.clearParking() }
     }
 
     fun addWaypoint(name: String, description: String? = null): Boolean {
@@ -384,28 +396,27 @@ class TrackRecordingManager @Inject constructor(
         _stats.value = _stats.value.copy(accuracyMeters = if (loc.hasAccuracy()) accuracy else null)
         // Reject coarse fixes while recording so route lines don't jump sideways
         if (accuracy > 25f) return
-        val fix = RecordingFix(loc.latitude, loc.longitude, accuracy,
-            loc.elapsedRealtimeNanos, if (loc.hasSpeed()) loc.speed else null)
-        if (!fixFilter.accept(fix, SystemClock.elapsedRealtimeNanos())) return
-
-        val prevLat = smoothLat
-        val prevLon = smoothLon
-        val alpha = when {
-            accuracy <= 6f -> 0.85
-            accuracy <= 12f -> 0.70
-            else -> 0.50
+        val speed = loc.speed.takeIf {
+            loc.hasSpeed() && it in 0f..90f && (!loc.hasSpeedAccuracy() || loc.speedAccuracyMetersPerSecond <= 2f)
         }
-        val filteredLat = if (prevLat == null || pendingSegment) loc.latitude else prevLat + alpha * (loc.latitude - prevLat)
-        val filteredLon = if (prevLon == null || pendingSegment) loc.longitude else prevLon + alpha * (loc.longitude - prevLon)
-        smoothLat = filteredLat
-        smoothLon = filteredLon
-
+        val fix = RecordingFix(loc.latitude, loc.longitude, accuracy, loc.elapsedRealtimeNanos, speed)
+        if (!fixFilter.accept(fix, SystemClock.elapsedRealtimeNanos())) return
+        if (loc.provider == LocationManager.GPS_PROVIDER && accuracy <= 20f) lastGpsFixNanos = loc.elapsedRealtimeNanos
+        if (fixFilter.startsSegment) {
+            pendingSegment = true
+            lastAcceptedLocation = null
+            lastRecordedElevation = null
+        }
+        // Keep measured coordinates, including tight bends. A fixed low-pass filter cuts corners.
         val point = GeoPoint(
-            latitude = filteredLat,
-            longitude = filteredLon,
-            elevation = if (loc.hasAltitude()) loc.altitude else null,
-            timestamp = if (loc.time > 0) loc.time else System.currentTimeMillis(),
+            latitude = loc.latitude,
+            longitude = loc.longitude,
+            elevation = loc.altitude.takeIf {
+                loc.hasAltitude() && it.isFinite() && (!loc.hasVerticalAccuracy() || loc.verticalAccuracyMeters <= 15f)
+            },
+            timestamp = recordingEpoch + loc.elapsedRealtimeNanos / 1_000_000L - startTimeMillis,
         )
+        _currentLocation.value = point
 
         val currentList = _recordedPoints.value
         if (pendingSegment) {
@@ -439,7 +450,7 @@ class TrackRecordingManager @Inject constructor(
 
         val currentDuration = accumulatedDurationMillis + (SystemClock.elapsedRealtime() - lastTimerTickTime)
         val durationSec = currentDuration / 1000.0
-        val currentSpeedKmh = if (loc.hasSpeed()) loc.speed * 3.6 else derivedSpeed
+        val currentSpeedKmh = speed?.let { it * 3.6 } ?: derivedSpeed
         val avgSpeedKmh = if (durationSec > 2.0 && totalDistanceMeters > 0.0) (totalDistanceMeters / durationSec) * 3.6 else 0.0
 
         _stats.value = RecordingStats(
@@ -493,7 +504,7 @@ class TrackRecordingManager @Inject constructor(
                 sb.append("""      <trkpt lat="${pt.latitude}" lon="${pt.longitude}">""").append("\n")
                 pt.elevation?.let { sb.append("        <ele>").append(it).append("</ele>\n") }
                 pt.timestamp?.let {
-                    val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
+                    val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
                     sb.append("        <time>").append(iso).append("</time>\n")
                 }
                 sb.append("      </trkpt>\n")

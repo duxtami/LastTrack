@@ -7,6 +7,8 @@ interface SavedPlacesRepository {
     fun observe(id: String): Flow<SavedPlace?>
     suspend fun get(id: String): SavedPlace?
     suspend fun savePlace(place: SavedPlace)
+    suspend fun markParking(place: SavedPlace, fromMap: Boolean): SavedPlace
+    suspend fun clearParking()
     suspend fun deletePlace(id: String)
     suspend fun saveImage(sourceUri: String): String?
 }

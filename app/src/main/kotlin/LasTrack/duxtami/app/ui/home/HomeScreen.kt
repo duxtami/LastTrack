@@ -2,6 +2,7 @@
 
 package LasTrack.duxtami.app.ui.home
 
+import LasTrack.duxtami.app.ui.common.LastTrackSegments
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.ListPreviewMode
 import LasTrack.duxtami.app.core.model.RouteSortOrder
@@ -200,15 +201,9 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        HomeRouteFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { viewModel.selectFilter(filter) },
-                                shape = CircleShape,
-                                label = { Text(filter.label, maxLines = 1) },
-                            )
+                        LastTrackSegments(HomeRouteFilter.entries.map { it.label }, selectedFilter.ordinal) {
+                            viewModel.selectFilter(HomeRouteFilter.entries[it])
                         }
-
                         Box {
                             FilterChip(
                                 selected = sortOrder != RouteSortOrder.NEWEST,
@@ -312,8 +307,8 @@ fun HomeScreen(
                     else -> itemsIndexed(list, key = { _, it -> it.id }) { idx, route ->
                         val isOnMap = route.id in visibleRouteIds
                         val customPath = remember(route.id, imageRevision) { RouteImageStore.getImagePath(context, route.id) }
-                        LaunchedEffect(route.id) {
-                            if (prefs.routePreviewMode == ListPreviewMode.MINI_MAP || customPath == null) {
+                        LaunchedEffect(route.id, customPath) {
+                            if (customPath == null) {
                                 viewModel.loadGeometryIfNeeded(route.id)
                             }
                         }
@@ -325,7 +320,6 @@ fun HomeScreen(
                             RouteListItem(
                                 route = route,
                                 isShownOnMap = isOnMap,
-                                previewMode = prefs.routePreviewMode,
                                 geometry = geometries[route.id],
                                 customImagePath = customPath,
                                 routeColorMode = prefs.routeColorMode,

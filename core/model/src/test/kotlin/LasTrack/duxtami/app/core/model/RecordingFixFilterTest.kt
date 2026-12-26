@@ -35,4 +35,23 @@ class RecordingFixFilterTest {
         val resumed = second.copy(latitude = 29.6, elapsedRealtimeNanos = 23_000_000_000L)
         assertTrue(filter.accept(resumed, resumed.elapsedRealtimeNanos))
     }
+
+    @Test fun noiseStopTurnResumeAndOutage() {
+        val filter = RecordingFixFilter()
+        fun sample(t: Int, x: Int, y: Int = 0, speed: Float = 1.6f, accuracy: Float = 5f): Boolean {
+            val time = t * 1_000_000_000L
+            return filter.accept(RecordingFix(y / 111000.0, x / 111000.0, accuracy, time, speed), time)
+        }
+        assertTrue(sample(1, 0))
+        assertFalse(sample(2, 33))
+        assertFalse(sample(3, 10, accuracy = 23f))
+        assertTrue(sample(4, 4))
+        assertTrue(sample(5, 4, 2))
+        assertFalse(sample(4, 4, 6))
+        for (t in 6..55) assertFalse(sample(t, 2 + t % 5, 3, speed = 0f))
+        assertTrue(sample(56, 4, 4))
+        assertFalse(filter.startsSegment)
+        assertTrue(sample(90, 500))
+        assertTrue(filter.startsSegment)
+    }
 }

@@ -14,7 +14,7 @@ enum class RouteLineWidth(val dp: Float) { THIN(3f), MEDIUM(5f), THICK(8f) }
 
 enum class RouteColorMode(val label: String, val subtitle: String) {
     SOLID("Solid Color", "Single custom color along the entire route"),
-    SPEED("Speed", "Fast sections read warm, slow ones cool"),
+    SPEED("Speed", "Fast sections are red, slow sections are blue"),
     ELEVATION("Elevation", "Colored by height above sea level"),
     ACCURACY("Accuracy", "Colored by how precise each position was"),
     GRADE("Slope / Grade", "Climbs warm red, flat green, descents cool blue"),

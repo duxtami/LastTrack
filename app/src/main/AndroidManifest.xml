@@ -99,9 +99,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="maps.app.goo.gl" />
-                <data android:scheme="https" android:host="goo.gl" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="maps.google.com" />
+            </intent-filter>
+
+            <!-- Android combines data clauses within a filter, including all path constraints. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="google.com" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="www.google.com" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="goo.gl" android:pathPrefix="/maps/" />
+                <data android:scheme="https" android:host="www.google.co.in" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.co.in" android:pathPrefix="/maps" />
             </intent-filter>
 
             <intent-filter>

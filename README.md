@@ -108,9 +108,15 @@ Shared Google Maps links resolve coordinates and can be inspected on the selecte
 Offline region downloads, route editing, elevation charts, format conversion on export, and cloud sync.
 
 ## Satellite imagery
-OpenStreetMap does not provide its own satellite photography. Its Satellite choices use EOX's independent Sentinel-2 cloudless 2024 Web Mercator tiles, with an optional transparent OSM-derived EOX label layer. EOX is provided as-is for non-commercial applications; the map shows attribution and links to [EOX Maps](https://maps.eox.at/) and [OSM contributors](https://www.openstreetmap.org/copyright). The imagery is a 10 m mosaic, not high-detail aerial photography; zooming in further does not add actual image detail. Labels are available from the EOX tile service through zoom 14, and LastTrack's existing OSM place overlays remain available at close zooms.
+OpenStreetMap does not supply satellite photos. Its independent Satellite / Aerial view uses [EOX Sentinel-2 cloudless 2024](https://maps.eox.at/) for regional context through zoom 13 (10 m mosaic, non-commercial use). At zoom 14–19 it shows [OpenAerialMap contributor imagery](https://docs.imagery.hotosm.org/usage/using-imagery/) over [OpenStreetMap streets](https://www.openstreetmap.org/copyright). High-resolution coverage is local. Where OpenAerialMap has no imagery, the attributed street map remains visible. Hybrid adds EOX labels through z14. The provider stays selected. No keys are borrowed from another provider.
 
-Mapbox uses its own native Satellite and Satellite Streets maps (the existing saved Satellite choice remains Satellite Streets). Rate limits no longer switch to ArcGIS imagery: retry the original provider or explicitly choose another provider.
+Mapbox uses native Satellite and Satellite Streets styles. If the SDK reports a rate limit, wait at least one minute before manually retrying. Check token or style permissions for authorization errors. The app does not switch providers on your behalf.
+
+## Route cards, parking and shared places
+
+A saved route image takes precedence. Otherwise the Home card uses recorded geometry and an offline nearby city label when available. The city index is adapted from [GeoNames cities15000](https://download.geonames.org/export/dump/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retaining coordinates, population and name.
+
+Parking uses existing Places rows and explicit parking marks made while recording are also stored as GPX waypoints. Dismissing the current reminder keeps the saved place and historical pins. Google Maps links can be shared as text or opened directly. LastTrack follows only allowlisted HTTPS map redirects and never reads the page HTML. For a share that only contains a place ID, ambiguous camera center or inaccessible short link, share the pin coordinates instead.
 
 ## Mapbox and real 3D
 

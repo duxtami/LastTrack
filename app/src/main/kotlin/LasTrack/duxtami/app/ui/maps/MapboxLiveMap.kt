@@ -1,11 +1,15 @@
 package LasTrack.duxtami.app.ui.maps
 
+import android.os.SystemClock
+import com.mapbox.maps.MapInitOptions
+import androidx.compose.runtime.key
+import kotlinx.coroutines.delay
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteLineStyle
-import LasTrack.duxtami.app.core.parser.GeoMath
+import com.mapbox.maps.extension.style.layers.properties.generated.IconRotationAlignment
 import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.ui.logs.AppLogger
@@ -113,6 +117,7 @@ private class MapboxLayers(view: MapView) {
 
     init {
         places.iconAllowOverlap = false
+        arrows.iconRotationAlignment = IconRotationAlignment.MAP
         arrows.iconAllowOverlap = true
         arrows.iconIgnorePlacement = true
         markers.iconAllowOverlap = true
@@ -139,6 +144,7 @@ fun MapboxLiveMap(
     selectedPlace: SelectedMapPlace?,
     preferences: AppPreferences,
     onCreated: (MapboxController) -> Unit,
+    onSetup: () -> Unit,
     onCameraChanged: (lat: Double, lon: Double, zoom: Double, bearing: Double, pitch: Double) -> Unit,
     onAutoFitConsumed: (String) -> Unit,
     onViewportChanged: (BoundingBox, Double) -> Unit,
@@ -154,7 +160,7 @@ fun MapboxLiveMap(
     val clickCallback by rememberUpdatedState(onMapClicked)
     val poiCallback by rememberUpdatedState(onPoiClicked)
     val savedCallback by rememberUpdatedState(onSavedPlaceClicked)
-    val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }
+    val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
 
     val startBmp = remember(context, preferences.startMarkerStyle) {
         MapMarkerArt.createStartMarker(context, preferences.startMarkerStyle)
@@ -173,7 +179,7 @@ fun MapboxLiveMap(
 
     val mapView = remember(token) {
         MapboxOptions.accessToken = token
-        MapView(context).apply {
+        MapView(context, MapInitOptions(context, styleUri = null)).apply {
             mapboxMap.setCamera(
                 CameraOptions.Builder()
                     .center(Point.fromLngLat(initialCamera.longitude, initialCamera.latitude))
@@ -198,7 +204,14 @@ fun MapboxLiveMap(
     val controller = remember(mapView) { MapboxController(mapView) }
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
-    var loadingError by remember(mapView) { mutableStateOf<String?>(null) }
+    var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
+    var cooldown by remember(mapView) { mutableStateOf(0L) }
+    LaunchedEffect(cooldown) {
+        if (cooldown > 0) {
+            delay(1000)
+            cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
+        }
+    }
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
     var retryCount by remember(mapView) { mutableStateOf(0) }
 
@@ -218,11 +231,15 @@ fun MapboxLiveMap(
         }
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
             if (isDisposed) return@subscribeMapLoadingError
-            val msg = event.message
-            val isRateLimited = msg.contains("429") || msg.contains("rate limit", ignoreCase = true)
-            AppLogger.w("Mapbox", "Map loading error (rateLimited=$isRateLimited): $msg")
-            // Never switch providers silently; Mapbox must remain Mapbox.
-            loadingError = if (isRateLimited) "Mapbox request limit reached. Try again later." else "Mapbox: $msg"
+            val failure = MapboxRequests.classify(event.message)
+            // Avoid logging signed tile URLs or matching status digits within tile paths or tokens.
+            if (failure == MapboxFailure.LIMIT) {
+                cooldown = MapboxRequests.limit(token, SystemClock.elapsedRealtime())
+            }
+            if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
+                AppLogger.w("Mapbox", "Load failed: $failure")
+                loadingError = failure
+            }
         }
         val observer = LifecycleEventObserver { _, event ->
             if (isDisposed) return@LifecycleEventObserver
@@ -233,7 +250,6 @@ fun MapboxLiveMap(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) runCatching { mapView.onStart() }
         onDispose {
             isDisposed = true
             runCatching {
@@ -256,19 +272,24 @@ fun MapboxLiveMap(
             "mapbox_studio" -> preferences.mapboxStyleUri.ifBlank { Style.STANDARD }
             else -> Style.STANDARD
         }
-        val styleKey = "$basemapId|$styleUri|$retryCount"
+        cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
+        if (cooldown > 0L) {
+            loadingError = MapboxFailure.LIMIT
+            return@LaunchedEffect
+        }
+        val styleKey = "$styleUri|$retryCount"
         if (lastLoadedStyleKey == styleKey) return@LaunchedEffect
         lastLoadedStyleKey = styleKey
         loadingError = null
 
         mapView.mapboxMap.loadStyle(styleUri) { style ->
+            if (lastLoadedStyleKey != styleKey) return@loadStyle
             if (layers == null) layers = MapboxLayers(mapView)
             // Avoid attaching extra DEM tiles onto satellite unless user explicitly enabled 3D
             if (preferences.map3d) {
                 apply3dIfNeeded(style, basemapId, true)
             }
             styleRevision += 1
-            loadingError = null
         }
     }
 
@@ -315,7 +336,6 @@ fun MapboxLiveMap(
     ) {
         val overlays = layers ?: return@LaunchedEffect
         overlays.routes.deleteAll()
-        overlays.arrows.deleteAll()
         val geom = geometry ?: return@LaunchedEffect
 
         val runs = RouteColorizer.colorize(geom, preferences.routeColorMode, preferences.routeLineColor)
@@ -331,34 +351,26 @@ fun MapboxLiveMap(
             }
         }
 
-        if (preferences.routeLineStyle == RouteLineStyle.ARROWS) {
-            val density = context.resources.displayMetrics.density.toDouble()
-            val arrowBmp = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
-            val allPts = geom.segments.flatMap { it.points().toList() }
-            if (allPts.size >= 2) {
-                val totalDist = allPts.zipWithNext().sumOf { (a, b) ->
-                    GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                }
-                val spacing = (totalDist / 18.0).coerceIn(60.0, 2000.0)
-                var acc = spacing * 0.5
-                for (i in 0 until allPts.size - 1) {
-                    val a = allPts[i]
-                    val b = allPts[i + 1]
-                    val d = GeoMath.haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-                    acc += d
-                    if (acc >= spacing && d >= 1.0) {
-                        val bearing = GeoMath.bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
-                        overlays.arrows.create(
-                            PointAnnotationOptions()
-                                .withPoint(Point.fromLngLat((a.longitude + b.longitude) * 0.5, (a.latitude + b.latitude) * 0.5))
-                                .withIconImage(arrowBmp)
-                                .withIconRotate(bearing)
-                                .withIconSize(1.0 / density),
-                        )
-                        acc = 0.0
-                    }
-                }
-            }
+    }
+
+    LaunchedEffect(layers, styleRevision, initialCamera, geometry, pinnedRoutes, recordedPoints,
+        recordedSegmentStarts, preferences.routeLineStyle, preferences.routeLineColor) {
+        val manager = layers?.arrows ?: return@LaunchedEffect
+        val dm = context.resources.displayMetrics
+        val heads = if (preferences.routeLineStyle == RouteLineStyle.ARROWS) visibleArrows(
+            initialCamera, 512.0, maxOf(dm.widthPixels, dm.heightPixels).toDouble() / dm.density,
+            geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
+        ) else emptyList()
+        manager.deleteAll()
+        if (heads.isNotEmpty()) {
+            val bitmap = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
+            manager.create(heads.map {
+                PointAnnotationOptions()
+                    .withPoint(Point.fromLngLat(it.longitude, it.latitude))
+                    .withIconImage(bitmap)
+                    .withIconRotate(it.bearing)
+                    .withIconSize(1.0 / dm.density)
+            })
         }
     }
 
@@ -480,7 +492,7 @@ fun MapboxLiveMap(
                 markerManager.create(
                     PointAnnotationOptions()
                         .withPoint(Point.fromLngLat(it.longitude, it.latitude))
-                        .withIconImage(waypointBmp)
+                        .withIconImage(if (it.name == "Parked Bike") parkingBmp else waypointBmp)
                         .withIconSize(1.0 / density),
                 )
             }
@@ -511,7 +523,7 @@ fun MapboxLiveMap(
     }
 
     Box(modifier) {
-        AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
+        key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) }
         loadingError?.let { message ->
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 100.dp),
@@ -519,8 +531,15 @@ fun MapboxLiveMap(
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text(message, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { retryCount += 1; loadingError = null }) { Text("Retry Mapbox") }
+                    Text(message.description, style = MaterialTheme.typography.bodySmall)
+                    if (message == MapboxFailure.AUTH) {
+                        TextButton(onClick = onSetup) { Text("Check Mapbox token") }
+                    } else {
+                        TextButton(enabled = cooldown == 0L, onClick = {
+                            retryCount += 1
+                            loadingError = null
+                        }) { Text(if (cooldown > 0L) "Retry in $cooldown s" else "Retry Mapbox") }
+                    }
                 }
             }
         }

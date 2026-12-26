@@ -36,4 +36,26 @@ class IndependentSatelliteSourcesTest {
                 assertEquals(8, labels.toSet().size)
             }
     }
+
+    @Test fun detailLayersNeverUseTheCoverageGrid() {
+        assertEquals("https://global.imagery.hotosm.org/15/15179/15608.png",
+            IndependentSatelliteSources.aerialUrl(15, 15179, 15608))
+        assertTrue(runCatching { IndependentSatelliteSources.aerialUrl(13, 0, 0) }.isFailure)
+        assertEquals(listOf("labels"), IndependentSatelliteSources.satelliteLayers(true, 13))
+        assertEquals(listOf("aerial", "labels"), IndependentSatelliteSources.satelliteLayers(true, 14))
+        assertEquals(listOf("aerial"), IndependentSatelliteSources.satelliteLayers(false, 17))
+        assertEquals(listOf("aerial"), IndependentSatelliteSources.satelliteLayers(true, 17))
+    }
+
+    @Test fun mapboxErrorsAndCooldownAreScopedToTheCredential() {
+        assertEquals(MapboxFailure.NETWORK, MapboxRequests.classify("Tile 15/429/121 not found"))
+        assertEquals(MapboxFailure.AUTH, MapboxRequests.classify("HTTP 401 Unauthorized"))
+        assertEquals(MapboxFailure.AUTH, MapboxRequests.classify("status code: 403"))
+        assertEquals(MapboxFailure.LIMIT, MapboxRequests.classify("HTTP/2 429"))
+        assertFalse(MapboxRequests.validToken("sk.private"))
+        assertEquals(60L, MapboxRequests.limit("test", 1000))
+        assertEquals(59L, MapboxRequests.limit("test", 2000))
+        assertEquals(0L, MapboxRequests.remaining("other", 2000))
+        assertEquals(0L, MapboxRequests.remaining("test", 61000))
+    }
 }

@@ -1,5 +1,8 @@
 package LasTrack.duxtami.app.core.data.repository
 
+import androidx.room.withTransaction
+import LasTrack.duxtami.app.core.data.db.LastTrackDatabase
+import LasTrack.duxtami.app.core.model.parkingUpdate
 import LasTrack.duxtami.app.core.data.db.SavedPlaceDao
 import LasTrack.duxtami.app.core.data.db.SavedPlaceEntity
 import LasTrack.duxtami.app.core.data.di.IoDispatcher
@@ -22,6 +25,7 @@ import javax.inject.Singleton
 @Singleton
 class SavedPlacesRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val database: LastTrackDatabase,
     private val dao: SavedPlaceDao,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : SavedPlacesRepository {
@@ -39,6 +43,16 @@ class SavedPlacesRepositoryImpl @Inject constructor(
     override suspend fun savePlace(place: SavedPlace) = withContext(io) {
         dao.insert(place.toEntity())
     }
+
+    override suspend fun markParking(place: SavedPlace, fromMap: Boolean): SavedPlace = database.withTransaction {
+        val existing = dao.parking().map { it.toDomain() }
+        val next = parkingUpdate(place, existing, fromMap)
+        dao.clearParking()
+        dao.insert(next.toEntity())
+        next
+    }
+
+    override suspend fun clearParking() = dao.clearParking()
 
     override suspend fun deletePlace(id: String) = withContext(io) {
         val existing = dao.get(id)

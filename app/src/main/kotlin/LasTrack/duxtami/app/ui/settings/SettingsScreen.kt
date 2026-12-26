@@ -2,6 +2,12 @@
 
 package LasTrack.duxtami.app.ui.settings
 
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.EndMarkerStyle
 import LasTrack.duxtami.app.core.model.ListPreviewMode
@@ -648,7 +654,7 @@ fun SettingsScreen(
 
                     // Line Style Selector (Solid / Dashed / Arrows!)
                     Surface(
-                        shape = GroupedItemShapes.Middle,
+                        shape = GroupedItemShapes.Bottom,
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -690,38 +696,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    // List Thumbnail Preview Modes
-                    Surface(
-                        shape = GroupedItemShapes.Bottom,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("Route card thumbnail style", style = MaterialTheme.typography.titleSmall)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                            ) {
-                                ListPreviewMode.entries.forEachIndexed { idx, mode ->
-                                    val shapes = if (idx == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    ToggleButton(
-                                        checked = prefs.routePreviewMode == mode,
-                                        onCheckedChange = { viewModel.update { it.copy(routePreviewMode = mode) } },
-                                        shapes = shapes,
-                                        colors = ToggleButtonDefaults.toggleButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    ) { Text(mode.label, maxLines = 1) }
-                                }
-                            }
-                        }
-                    }
+
                 }
 
                 // =============================================================
@@ -873,13 +848,46 @@ fun SettingsScreen(
                 onDismiss = { dialog = null },
             )
         }
-        SettingsDialog.RouteColorModeDialog -> ChoiceDialog(
-            title = "Route Line Color Mode",
-            options = RouteColorMode.entries.map { it to "${it.label} — ${it.subtitle}" },
-            selected = prefs.routeColorMode,
-            onSelect = { mode -> viewModel.update { it.copy(routeColorMode = mode) } },
-            onDismiss = { dialog = null },
-        )
+        SettingsDialog.RouteColorModeDialog -> ModalBottomSheet(
+            onDismissRequest = { dialog = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                item {
+                    Text("Route line color mode", style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
+                }
+                items(RouteColorMode.entries.size) { index ->
+                    val mode = RouteColorMode.entries[index]
+                    val selected = mode == prefs.routeColorMode
+                    val scheme = MaterialTheme.colorScheme
+                    Surface(
+                        shape = GroupedItemShapes.forIndex(index, RouteColorMode.entries.size),
+                        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
+                            viewModel.update { it.copy(routeColorMode = mode) }
+                            dialog = null
+                        },
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            RadioButton(selected, onClick = null)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(mode.label, style = MaterialTheme.typography.titleMedium)
+                                Text(mode.subtitle, style = MaterialTheme.typography.bodyMedium)
+                                val colors = RouteColorizer.legendFor(mode, prefs.routeLineColor).gradientArgb
+                                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                                    .background(Brush.horizontalGradient(colors.map { Color(it) })))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         SettingsDialog.Privacy -> InfoDialog(R.string.about_privacy, R.string.about_privacy_text) { dialog = null }
         SettingsDialog.Licenses -> InfoDialog(R.string.about_licenses, R.string.about_licenses_text) { dialog = null }
         null -> Unit
