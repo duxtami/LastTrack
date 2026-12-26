@@ -126,4 +126,16 @@ class CoordinateParserTest {
         }
         assertEquals("India Gate", CoordinateParser.parse("geo:0,0?q=28.6,77.2(India+Gate)")?.suggestedName)
     }
+
+    @Test fun shortShareWithAddressAndOpaqueIdOffersSearchWithoutInventingAPin() {
+        var query: String? = null
+        var calls = 0
+        val result = CoordinateParser.resolve("https://maps.app.goo.gl/test", onPlaceQuery = { query = it }) {
+            calls++
+            "https://www.google.com/maps/place/City+Museum,+Main+St/data=!4m2!3m1!1s0x11:0x22?ll=1,2"
+        }
+        assertEquals(null, result)
+        assertEquals(1, calls)
+        assertEquals("City Museum, Main St", query)
+    }
 }

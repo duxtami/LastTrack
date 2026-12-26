@@ -2,6 +2,8 @@
 
 package LasTrack.duxtami.app.ui.maps
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.map.MapAvailability
 import LasTrack.duxtami.app.core.model.AppPreferences
@@ -1041,12 +1043,17 @@ fun MapsScreen(
                 }
             }
 
+            // Reserve only the visible dashboard. On short screens these controls scroll.
+            val density = LocalDensity.current
+            var dashboardHeight by remember { mutableStateOf(0.dp) }
+            val expanded = state.recordingStatus != RecordingStatus.IDLE && !state.isRecordingMinimized
+            val bottomControls = if (expanded) dashboardHeight + 8.dp else 72.dp
             // --- Right Map Controls ---
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .navigationBarsPadding()
-                    .padding(top = 64.dp, end = 16.dp, bottom = recordingInset + 72.dp)
+                    .padding(top = 64.dp, end = 16.dp, bottom = recordingInset + bottomControls)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1484,10 +1491,11 @@ fun MapsScreen(
                         .navigationBarsPadding()
                         .padding(start = 14.dp, end = 14.dp, bottom = recordingInset)
                         .fillMaxWidth()
-                        .widthIn(max = 580.dp),
+                        .widthIn(max = 580.dp)
+                        .onSizeChanged { dashboardHeight = with(density) { it.height.toDp() } },
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         // Header Row: Recording Status + Point Count + GPS Accuracy + Minimize Button
@@ -2802,6 +2810,7 @@ fun LiveMapView(
             initialCamera, tileDp, maxOf(dm.widthPixels, dm.heightPixels).toDouble() / dm.density,
             geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
         ) else emptyList()
+        if (isDisposed) return@LaunchedEffect
         arrowFolder.items.clear()
         if (heads.isNotEmpty()) {
             val bitmap = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)

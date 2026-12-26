@@ -2,6 +2,8 @@
 
 package LasTrack.duxtami.app.navigation
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.consumeWindowInsets
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
@@ -364,6 +366,7 @@ fun LasTrackApp(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -427,7 +430,7 @@ fun LasTrackApp(
                                         restoreState = false
                                     }
                                 } else {
-                                    snackbar.showSnackbar("Could not resolve this map link. Share the full Google Maps link or coordinates.")
+                                    snackbar.showSnackbar("No single pin found. Try Save to Places to search by address, or share coordinates.")
                                 }
                             }
                         },

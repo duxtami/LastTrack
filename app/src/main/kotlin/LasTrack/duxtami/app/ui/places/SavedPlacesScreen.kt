@@ -2,6 +2,8 @@
 
 package LasTrack.duxtami.app.ui.places
 
+import LasTrack.duxtami.app.ui.maps.PlaceSearchManager
+import LasTrack.duxtami.app.ui.maps.PlaceSearchResult
 import LasTrack.duxtami.app.ui.common.LastTrackSegments
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.CoordinateParser
@@ -1180,6 +1182,8 @@ fun PlaceFormBottomSheet(
     var selectedImageUri by remember { mutableStateOf(initialImageUri) }
     var removeExistingImage by remember { mutableStateOf(false) }
     var isResolvingUrl by remember { mutableStateOf(false) }
+    var pendingQuery by remember(initialCoords) { mutableStateOf<String?>(null) }
+    var matches by remember(initialCoords) { mutableStateOf(emptyList<PlaceSearchResult>()) }
     var showCreateLabelDialog by remember { mutableStateOf(false) }
     var newLabelInput by remember { mutableStateOf("") }
 
@@ -1193,11 +1197,16 @@ fun PlaceFormBottomSheet(
     LaunchedEffect(initialCoords) {
         if (!initialCoords.isNullOrBlank()) {
             isResolvingUrl = true
-            val parsed = CoordinateParser.resolveAndParse(initialCoords)
+            var query: String? = null
+            val parsed = CoordinateParser.resolveAndParse(initialCoords) { query = it }
             if (coordinatesInput == initialCoords && parsed != null) {
                 coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
                 if (name.isBlank()) name = parsed.suggestedName.orEmpty()
-            } else if (parsed == null) {
+            } else if (coordinatesInput == initialCoords && query != null) {
+                pendingQuery = query
+                coordinatesInput = ""
+                if (name.isBlank()) name = query.orEmpty().substringBefore(',').trim()
+            } else if (coordinatesInput == initialCoords && parsed == null) {
                 Toast.makeText(context, "Couldn’t identify one pin. Check your connection or paste coordinates.", Toast.LENGTH_LONG).show()
             }
             isResolvingUrl = false
@@ -1252,6 +1261,7 @@ fun PlaceFormBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1274,6 +1284,44 @@ fun PlaceFormBottomSheet(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                pendingQuery?.let { query ->
+                                    Text("This link contains an address without a pin. Confirm a search result or enter coordinates.",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    OutlinedTextField(value = query, onValueChange = {
+                                        pendingQuery = it
+                                        matches = emptyList()
+                                    }, label = { Text("Place or address") }, modifier = Modifier.fillMaxWidth())
+                                    OutlinedButton(enabled = !isResolvingUrl && query.isNotBlank(), onClick = {
+                                        scope.launch {
+                                            isResolvingUrl = true
+                                            val results = PlaceSearchManager.search(query).filter {
+                                                it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0
+                                            }
+                                            isResolvingUrl = false
+                                            if (pendingQuery == query) {
+                                                matches = results
+                                                if (results.isEmpty()) Toast.makeText(context,
+                                                    "No matches. Check your connection or try a shorter address.",
+                                                    Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }) { Text("Search for matching places") }
+                                    matches.forEach { match ->
+                                        Surface(onClick = {
+                                            coordinatesInput = "%s, %s".format(Locale.US, match.latitude, match.longitude)
+                                            name = match.title
+                                            pendingQuery = null
+                                        }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                                            color = MaterialTheme.colorScheme.secondaryContainer) {
+                                            Column(Modifier.padding(12.dp)) {
+                                                Text(match.title, fontWeight = FontWeight.Bold)
+                                                Text(match.subtitle, style = MaterialTheme.typography.bodySmall)
+                                                Text("%.5f, %.5f".format(Locale.US, match.latitude, match.longitude),
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = coordinatesInput,
                                     onValueChange = { coordinatesInput = it },

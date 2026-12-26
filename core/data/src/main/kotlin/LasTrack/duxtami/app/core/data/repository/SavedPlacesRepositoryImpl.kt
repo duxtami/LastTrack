@@ -46,7 +46,9 @@ class SavedPlacesRepositoryImpl @Inject constructor(
 
     override suspend fun markParking(place: SavedPlace, fromMap: Boolean): SavedPlace = database.withTransaction {
         val existing = dao.parking().map { it.toDomain() }
-        val next = parkingUpdate(place, existing, fromMap)
+        // A category conversion is an edit. Keep the record being edited, even near another lot.
+        val next = if (!fromMap && dao.get(place.id) != null) place.copy(isReminderActive = true)
+            else parkingUpdate(place, existing, fromMap)
         dao.clearParking()
         dao.insert(next.toEntity())
         next

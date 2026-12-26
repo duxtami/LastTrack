@@ -94,7 +94,7 @@ class TrackRecordingManager @Inject constructor(
     val stats: StateFlow<RecordingStats> = _stats.asStateFlow()
 
     val parkedBike = places.observeAll().map { list ->
-        list.firstOrNull { it.category == PlaceCategory.PARKING && it.isReminderActive }?.let {
+        list.firstOrNull { it.category == PlaceCategory.PARKING && it.isReminderActive && it.showOnMap }?.let {
             ParkedBikeReminder(it.latitude, it.longitude, it.reminderNote ?: it.description ?: it.name, it.createdAt)
         }
     }.stateIn(scope, SharingStarted.Eagerly, null)
@@ -198,10 +198,12 @@ class TrackRecordingManager @Inject constructor(
             }
             runCatching { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()?.let(::add)
         }
+        val now = SystemClock.elapsedRealtimeNanos()
         return candidates.filter {
-            SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0L..15_000_000_000L &&
-                it.hasAccuracy() && it.accuracy <= 50f
-        }.minByOrNull { it.accuracy }
+            now - it.elapsedRealtimeNanos in 0L..10_000_000_000L &&
+                it.hasAccuracy() && it.accuracy > 0f && it.accuracy <= 50f &&
+                it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0
+        }.minByOrNull { it.accuracy + (now - it.elapsedRealtimeNanos) / 1e9 * 2.0 }
     }
 
     @SuppressLint("MissingPermission")
@@ -400,8 +402,11 @@ class TrackRecordingManager @Inject constructor(
             loc.hasSpeed() && it in 0f..90f && (!loc.hasSpeedAccuracy() || loc.speedAccuracyMetersPerSecond <= 2f)
         }
         val fix = RecordingFix(loc.latitude, loc.longitude, accuracy, loc.elapsedRealtimeNanos, speed)
-        if (!fixFilter.accept(fix, SystemClock.elapsedRealtimeNanos())) return
-        if (loc.provider == LocationManager.GPS_PROVIDER && accuracy <= 20f) lastGpsFixNanos = loc.elapsedRealtimeNanos
+        val retain = fixFilter.accept(fix, SystemClock.elapsedRealtimeNanos())
+        // Good stationary observations should continue to suppress network drift.
+        if (loc.provider == LocationManager.GPS_PROVIDER && accuracy <= 20f &&
+            fixFilter.lastObservation == loc.elapsedRealtimeNanos) lastGpsFixNanos = loc.elapsedRealtimeNanos
+        if (!retain) return
         if (fixFilter.startsSegment) {
             pendingSegment = true
             lastAcceptedLocation = null

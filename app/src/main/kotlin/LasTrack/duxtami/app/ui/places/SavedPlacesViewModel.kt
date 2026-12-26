@@ -221,7 +221,6 @@ class SavedPlacesViewModel @Inject constructor(
             iconColor = iconColor,
         )
         if (category == PlaceCategory.PARKING && existing.category != PlaceCategory.PARKING) {
-            repository.savePlace(updated)
             return recordingManager.markParking(updated)
         }
         repository.savePlace(updated)

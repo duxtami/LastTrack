@@ -17,7 +17,8 @@ data class RecordingFix(
 class RecordingFixFilter {
     private var previous: RecordingFix? = null
 
-    private var lastObservation = 0L
+    var lastObservation = 0L
+        private set
     var startsSegment = false
         private set
 

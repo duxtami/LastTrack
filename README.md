@@ -116,7 +116,7 @@ Mapbox uses native Satellite and Satellite Streets styles. If the SDK reports a 
 
 A saved route image takes precedence. Otherwise the Home card uses recorded geometry and an offline nearby city label when available. The city index is adapted from [GeoNames cities15000](https://download.geonames.org/export/dump/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retaining coordinates, population and name.
 
-Parking uses existing Places rows and explicit parking marks made while recording are also stored as GPX waypoints. Dismissing the current reminder keeps the saved place and historical pins. Google Maps links can be shared as text or opened directly. LastTrack follows only allowlisted HTTPS map redirects and never reads the page HTML. For a share that only contains a place ID, ambiguous camera center or inaccessible short link, share the pin coordinates instead.
+Parking uses existing Places rows and explicit parking marks made while recording are also stored as GPX waypoints. Dismissing the current reminder keeps the saved place and historical pins. Google Maps links can be shared as text or opened directly. LastTrack follows only allowlisted HTTPS map redirects and never reads the page HTML. For a named place without a pin, choose Save to Places to search by address and confirm a match. For an opaque ID or inaccessible short link, share the pin coordinates instead.
 
 ## Mapbox and real 3D
 

@@ -14,7 +14,6 @@ object CoordinateParser {
         val suggestedName: String? = null,
     )
 
-
     private const val NUMBER = """-?\d{1,3}(?:\.\d+)?"""
     private val pair = Regex("""($NUMBER)(?:\s*,\s*|\s+)($NUMBER)(?:\s*\(([^()]+)\))?""")
     private val pin = Regex("""!3d($NUMBER)!4d($NUMBER)(?=[!/?&#]|$)""")
@@ -62,7 +61,12 @@ object CoordinateParser {
         val name = label?.takeUnless { pair.matches(it) } ?: hint
         val pins = pin.findAll(path + "?" + decode(uri.rawQuery.orEmpty())).take(2).toList()
         if (pins.isNotEmpty()) return pins.singleOrNull()?.point(name)
-        parameters(uri.rawQuery, name)?.let { return it }
+        // ll/center are often viewport hints accompanying a named place or an opaque place ID.
+        val params = uri.rawQuery.orEmpty().split('&')
+        val hasTarget = params.any { it.startsWith("query=") || it.startsWith("q=") }
+        if (hasTarget || (label == null && params.none { it.startsWith("cid=") || it.startsWith("ftid=") })) {
+            parameters(uri.rawQuery, name)?.let { return it }
+        }
         if (uri.rawQuery.orEmpty().split('&').any { it.startsWith("q=") || it.startsWith("query=") }) return null
         label?.let { pair.matchEntire(it)?.let { match -> return match.point(hint) } }
         // A named place's camera can be some distance from the actual POI.
@@ -72,7 +76,23 @@ object CoordinateParser {
 
     fun parse(input: String): ParsedCoordinates? = resolve(input, true) { null }
 
-    internal fun resolve(input: String, allowCamera: Boolean = false, redirect: (URI) -> String?): ParsedCoordinates? {
+    private fun placeQuery(uri: URI): String? {
+        val path = decode(uri.rawPath)
+        if (path.startsWith("/maps/dir/")) return null
+        val label = path.substringAfter("/place/", "").substringBefore('/')
+        val query = uri.rawQuery.orEmpty().split('&').singleOrNull {
+            it.startsWith("q=") || it.startsWith("query=")
+        }?.substringAfter('=')?.let(::decode)
+        return label.ifBlank { query.orEmpty() }.trim().takeIf {
+            it.length in 2..240 && it.any(Char::isLetter) && !pair.matches(it) &&
+                !it.contains("://") && !it.startsWith("place_id:") && !it.startsWith("loc:")
+        }
+    }
+
+    internal fun resolve(
+        input: String, allowCamera: Boolean = false, onPlaceQuery: (String) -> Unit = {},
+        redirect: (URI) -> String?,
+    ): ParsedCoordinates? {
         val text = input.trim()
         if (text.isEmpty() || text.length > 8192) return null
         try {
@@ -85,6 +105,10 @@ object CoordinateParser {
                 repeat(5) { hop ->
                     if (!trusted(uri) || !visited.add(uri)) return null
                     fromMap(uri, hint, allowCamera)?.let { return it }
+                    if (uri.host !in setOf("maps.app.goo.gl", "goo.gl")) {
+                        placeQuery(uri)?.let(onPlaceQuery)
+                        return null
+                    }
                     if (hop == 4) return null
                     val location = redirect(uri) ?: return null
                     if (location.length > 8192) return null
@@ -111,19 +135,20 @@ object CoordinateParser {
     }
 
     /** Only request headers from allowlisted HTTPS map hosts. Validate every redirect before opening it. */
-    suspend fun resolveAndParse(input: String): ParsedCoordinates? = withContext(Dispatchers.IO) {
-        resolve(input) { uri ->
-            val connection = uri.toURL().openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 3500
-                connection.readTimeout = 3500
-                connection.setRequestProperty("User-Agent", "LastTrack/Android")
-                if (connection.responseCode in listOf(301, 302, 303, 307, 308))
-                    connection.getHeaderField("Location") else null
-            } finally {
-                connection.disconnect()
+    suspend fun resolveAndParse(input: String, onPlaceQuery: (String) -> Unit = {}): ParsedCoordinates? =
+        withContext(Dispatchers.IO) {
+            resolve(input, onPlaceQuery = onPlaceQuery) { uri ->
+                val connection = uri.toURL().openConnection() as HttpURLConnection
+                try {
+                    connection.instanceFollowRedirects = false
+                    connection.connectTimeout = 3500
+                    connection.readTimeout = 3500
+                    connection.setRequestProperty("User-Agent", "LastTrack/Android")
+                    if (connection.responseCode in listOf(301, 302, 303, 307, 308))
+                        connection.getHeaderField("Location") else null
+                } finally {
+                    connection.disconnect()
+                }
             }
         }
-    }
 }
