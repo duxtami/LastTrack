@@ -138,4 +138,15 @@ class CoordinateParserTest {
         assertEquals(1, calls)
         assertEquals("City Museum, Main St", query)
     }
+
+    @Test fun resolvesRegionalGoogleMapsAndGcoLinks() {
+        val uk = CoordinateParser.resolve("https://g.co/maps/abc123") {
+            "https://www.google.co.uk/maps/place/Test/@51.5,-0.1,16z/data=!3d51.5007!4d-0.1246"
+        }!!
+        assertEquals(51.5007, uk.latitude, 0.0001)
+        assertEquals(-0.1246, uk.longitude, 0.0001)
+        val india = CoordinateParser.parse("https://maps.google.co.in/?q=22.48039,88.34567")!!
+        assertEquals(22.48039, india.latitude, 0.0001)
+        assertEquals(88.34567, india.longitude, 0.0001)
+    }
 }

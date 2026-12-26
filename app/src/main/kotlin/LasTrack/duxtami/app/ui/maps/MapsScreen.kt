@@ -506,7 +506,10 @@ fun MapsScreen(
                         Text("Mapbox · maps with depth", style = MaterialTheme.typography.headlineSmall)
                         Text("Connect a public Mapbox token for native vector maps, real 3D buildings, terrain and your Studio styles.", textAlign = TextAlign.Center)
                         Button(onClick = { showMapboxSetup = true }) { Text("Connect Mapbox") }
-                        TextButton(onClick = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) }) { Text("OpenStreetMap") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) }) { Text("Google Maps") }
+                            TextButton(onClick = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) }) { Text("OpenStreetMap") }
+                        }
                     }
                 } else {
                     MapboxLiveMap(
@@ -526,6 +529,7 @@ fun MapsScreen(
                         preferences = state.preferences,
                         onCreated = { activeMapbox = it },
                         onSetup = { showMapboxSetup = true },
+                        onSwitchFallbackProvider = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) },
                         onCameraChanged = viewModel::onCameraMoved,
                         onAutoFitConsumed = viewModel::consumeAutoFit,
                         onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
@@ -799,27 +803,19 @@ fun MapsScreen(
                     val uriHandler = LocalUriHandler.current
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     ) {
-                        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            if (state.cameraState.zoom >= IndependentSatelliteSources.DETAIL_ZOOM) {
-                                Text("© OpenAerialMap contributors where available · OSM streets in gaps",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.clickable { uriHandler.openUri("https://imagery.hotosm.org/") })
-                                Text("© OpenStreetMap contributors",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") })
-                            } else Text(
-                                "Sentinel-2 cloudless by EOX IT Services GmbH · Modified Copernicus Sentinel data 2024",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.clickable { uriHandler.openUri("https://maps.eox.at/") },
-                            )
-                            if (state.basemap?.id == "osm_satellite_hybrid" && state.cameraState.zoom < 15) Text(
-                                "© OpenStreetMap contributors · Rendering © EOX / MapServer",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") },
-                            )
-                        }
+                        Text(
+                            text = if (state.basemap?.id == "osm_satellite_hybrid") {
+                                "Imagery © Esri, Maxar, Earthstar Geographics · OpenStreetMap"
+                            } else {
+                                "Imagery © Esri, Maxar, Earthstar Geographics"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .clickable { uriHandler.openUri("https://www.esri.com/en-us/legal/terms/full-master-agreement") }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
                     }
                 }
 
@@ -1127,30 +1123,60 @@ fun MapsScreen(
                 }
             }
 
-            // --- Slide-up Google-Maps / Vela-Style Place Details Bottom Sheet ---
+            // --- Slide-up Google-Maps-Style Place Details Bottom Sheet ---
             selectedPlace?.let { place ->
                 val distText = remember(place.latitude, place.longitude, state.currentLocation) {
                     state.currentLocation?.let { cur ->
                         Formatters.distance(GeoMath.haversineMeters(cur.latitude, cur.longitude, place.latitude, place.longitude)) + " away"
                     }
                 }
+                val placesApiKey = remember(state.preferences.googlePlacesApiKey) {
+                    state.preferences.googlePlacesApiKey.ifBlank { context.getString(R.string.google_places_api_key) }.trim()
+                }
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-                var richInfo by remember(place.latitude, place.longitude, place.title) {
+                var richInfo by remember(place.latitude, place.longitude, place.title, placesApiKey) {
                     mutableStateOf<PlaceRichInfo?>(null)
                 }
-                var placeBitmap by remember(richInfo?.photoUrl) {
-                    mutableStateOf<android.graphics.Bitmap?>(null)
+                var isFetchingRich by remember(place.latitude, place.longitude, place.title, placesApiKey) {
+                    mutableStateOf(true)
                 }
+                val loadedPhotos = remember(place.latitude, place.longitude, place.title, placesApiKey) {
+                    androidx.compose.runtime.mutableStateMapOf<String, Bitmap>()
+                }
+                var showAllHours by remember(place.latitude, place.longitude, place.title) { mutableStateOf(false) }
 
-                LaunchedEffect(place.latitude, place.longitude, place.title, place.isLoading) {
+                LaunchedEffect(place.latitude, place.longitude, place.title, place.isLoading, placesApiKey) {
                     if (!place.isLoading) {
-                        val info = PlaceMediaFetcher.fetchRichInfo(place.title, place.latitude, place.longitude)
+                        isFetchingRich = true
+                        val info = PlaceMediaFetcher.fetchRichInfo(
+                            title = place.title,
+                            latitude = place.latitude,
+                            longitude = place.longitude,
+                            googlePlacesApiKey = placesApiKey,
+                        )
                         richInfo = info
-                        info.photoUrl?.let { url ->
-                            placeBitmap = PlaceMediaFetcher.loadBitmap(url)
+                        isFetchingRich = false
+                        info.photoUrls.take(6).forEach { url ->
+                            PlaceMediaFetcher.loadBitmap(url)?.let { bmp ->
+                                loadedPhotos[url] = bmp
+                            }
                         }
                     }
                 }
+
+                val openExternalGoogleMaps: () -> Unit = {
+                    val uri = richInfo?.googleMapsUri
+                    if (!uri.isNullOrBlank()) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }
+                            .onFailure { GoogleMapsLauncher.openCoordinates(context, place.latitude, place.longitude, place.title) }
+                    } else {
+                        GoogleMapsLauncher.openCoordinates(context, place.latitude, place.longitude, place.title)
+                    }
+                }
+                val effectivePhone = richInfo?.phone ?: place.phone
+                val effectiveWebsite = richInfo?.website ?: place.website
+                val photoUrls = richInfo?.photoUrls.orEmpty()
+                val visibleBitmaps = photoUrls.mapNotNull { loadedPhotos[it] }
 
                 ModalBottomSheet(
                     onDismissRequest = { selectedPlace = null },
@@ -1162,32 +1188,21 @@ fun MapsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp)
                             .padding(bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // Hero Photograph (from Wikipedia / Wikimedia Commons, keyless)
-                        placeBitmap?.let { bmp ->
-                            androidx.compose.foundation.Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = place.title,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 160.dp, max = 210.dp)
-                                    .clip(RoundedCornerShape(20.dp)),
-                            )
-                        }
-
+                        // Title + badges + close
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     place.categoryLabel?.let { cat ->
                                         Surface(
@@ -1198,6 +1213,7 @@ fun MapsScreen(
                                                 text = cat,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             )
                                         }
@@ -1211,6 +1227,7 @@ fun MapsScreen(
                                                 text = src,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             )
                                         }
@@ -1220,12 +1237,14 @@ fun MapsScreen(
                                             text = d,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
                                         )
                                     }
-                                    if (place.isLoading) {
+                                    if (place.isLoading || isFetchingRich) {
                                         LoadingIndicator(modifier = Modifier.size(16.dp))
                                     }
                                 }
+
                                 Text(
                                     text = place.title,
                                     style = MaterialTheme.typography.headlineSmall,
@@ -1233,11 +1252,65 @@ fun MapsScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+
+                                // Google Places live rating, review count, price & open status
+                                val ratingVal = richInfo?.rating
+                                val openNow = richInfo?.openNow
+                                val priceLevel = richInfo?.priceLevel
+                                if (ratingVal != null || openNow != null || priceLevel != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    ) {
+                                        if (ratingVal != null) {
+                                            Text(
+                                                text = String.format(Locale.US, "%.1f", ratingVal),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                val filled = ratingVal.toInt().coerceIn(0, 5)
+                                                repeat(5) { idx ->
+                                                    Icon(
+                                                        imageVector = if (idx < filled) Icons.Filled.Star else Icons.Filled.StarOutline,
+                                                        contentDescription = null,
+                                                        tint = if (idx < filled) Color(0xFFFBBC04) else MaterialTheme.colorScheme.outlineVariant,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                }
+                                            }
+                                            richInfo?.userRatingCount?.let { count ->
+                                                Text(
+                                                    text = "(${Formatters.count(count)})",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        priceLevel?.let { p ->
+                                            Text(
+                                                text = "· $p",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        openNow?.let { isOpen ->
+                                            Text(
+                                                text = if (isOpen) "· Open now" else "· Closed",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isOpen) Color(0xFF34A853) else MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Text(
                                     text = place.address,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -1246,115 +1319,12 @@ fun MapsScreen(
                             }
                         }
 
-                        // Rich Description / Editorial Summary
-                        val summaryText = richInfo?.summary ?: place.details
-                        summaryText?.takeIf { it.isNotBlank() }?.let { summary ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    richInfo?.wikipediaUrl?.let { wikiUrl ->
-                                        Text(
-                                            text = "Read more on Wikipedia →",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.clickable {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(wikiUrl)))
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        val hasExtras = place.openingHours != null || place.cuisine != null || place.operatorName != null ||
-                            place.phone != null || place.website != null || place.wheelchair != null
-                        if (hasExtras) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                place.openingHours?.let { hours ->
-                                    AssistChip(
-                                        onClick = {},
-                                        leadingIcon = { Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text(hours, maxLines = 1) },
-                                    )
-                                }
-                                place.cuisine?.let { cuisine ->
-                                    AssistChip(
-                                        onClick = {},
-                                        leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text(cuisine, maxLines = 1) },
-                                    )
-                                }
-                                place.phone?.let { phone ->
-                                    AssistChip(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-                                            }
-                                        },
-                                        leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text(phone, maxLines = 1) },
-                                    )
-                                }
-                                place.website?.let { site ->
-                                    AssistChip(
-                                        onClick = {
-                                            val normalized = if (site.startsWith("http")) site else "https://$site"
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
-                                            }
-                                        },
-                                        leadingIcon = { Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text("Website", maxLines = 1) },
-                                    )
-                                }
-                                place.wheelchair?.takeIf { it == "yes" }?.let {
-                                    AssistChip(
-                                        onClick = {},
-                                        leadingIcon = { Icon(Icons.Filled.Accessible, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text("Accessible") },
-                                    )
-                                }
-                            }
-                        }
-
-                        val coordsStr = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
+                        // Google Maps-style Action Pills Row
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.clickable {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsStr))
-                                Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                            },
-                        ) {
-                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text(coordsStr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-
-                        HorizontalDivider()
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(
@@ -1372,26 +1342,45 @@ fun MapsScreen(
                                     Toast.makeText(context, "Added to Saved Places", Toast.LENGTH_SHORT).show()
                                     selectedPlace = null
                                 },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             ) {
                                 Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(6.dp))
                                 Text("Save", maxLines = 1, softWrap = false)
                             }
-
                             FilledTonalButton(
-                                onClick = {
-                                    GoogleMapsLauncher.openCoordinates(context, place.latitude, place.longitude, place.title)
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                modifier = Modifier.weight(1f),
+                                onClick = openExternalGoogleMaps,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(4.dp))
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.size(6.dp))
                                 Text("Google Maps", maxLines = 1, softWrap = false)
                             }
-
+                            effectivePhone?.let { phone ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))) }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Call", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            effectiveWebsite?.let { site ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        val normalized = if (site.startsWith("http")) site else "https://$site"
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized))) }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Website", maxLines = 1, softWrap = false)
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
                                     val shareText = "${place.title}\n${place.address}\nhttps://maps.google.com/?q=${place.latitude},${place.longitude}"
@@ -1401,10 +1390,327 @@ fun MapsScreen(
                                     }
                                     context.startActivity(Intent.createChooser(send, "Share Place"))
                                 },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Share", maxLines = 1, softWrap = false)
                             }
+                        }
+
+                        // Horizontal Swipeable Photo Carousel (Google Places or Wikimedia Commons / Wikipedia)
+                        if (visibleBitmaps.isNotEmpty()) {
+                            androidx.compose.foundation.lazy.LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(visibleBitmaps.size) { index ->
+                                    val bmp = visibleBitmaps[index]
+                                    androidx.compose.foundation.Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "${place.title} photo ${index + 1}",
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(if (visibleBitmaps.size == 1) 340.dp else 248.dp)
+                                            .height(176.dp)
+                                            .clip(RoundedCornerShape(18.dp)),
+                                    )
+                                }
+                            }
+                        } else if (isFetchingRich) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(140.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LoadingIndicator(modifier = Modifier.size(28.dp))
+                                }
+                            }
+                        } else {
+                            // Clean fallback card when no free photo is available at these coordinates
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .clickable(onClick = openExternalGoogleMaps),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(42.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Filled.PhotoLibrary,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (placesApiKey.isBlank()) "Photos & reviews in Google Maps" else "No photos found for this spot",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (placesApiKey.isBlank()) {
+                                                "Tap to open photos & reviews in Google Maps, or add a Places API key in Settings."
+                                            } else {
+                                                "Tap to view this location directly on Google Maps."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Visible error banner if configured Google Places API key failed
+                        richInfo?.errorBanner?.let { err ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                            }
+                        }
+
+                        // Rich Description / Editorial Summary
+                        val summaryText = richInfo?.summary ?: place.details
+                        summaryText?.takeIf { it.isNotBlank() }?.let { summary ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    richInfo?.wikipediaUrl?.let { wikiUrl ->
+                                        Text(
+                                            text = "Read more on Wikipedia →",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable {
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(wikiUrl))) }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Opening hours (Google Places expandable schedule) & extra OSM tags
+                        val weekdayHours = richInfo?.weekdayHours.orEmpty()
+                        if (weekdayHours.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .clickable { showAllHours = !showAllHours },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Text(
+                                            text = if (showAllHours) "Opening hours" else weekdayHours.first(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = if (showAllHours) "Hide" else "All days",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (showAllHours) {
+                                        weekdayHours.forEach { dayLine ->
+                                            Text(dayLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val hasOsmExtras = place.openingHours != null && weekdayHours.isEmpty() ||
+                            place.cuisine != null || place.wheelchair == "yes"
+                        if (hasOsmExtras) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (weekdayHours.isEmpty()) {
+                                    place.openingHours?.let { hours ->
+                                        AssistChip(
+                                            onClick = {},
+                                            leadingIcon = { Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                            label = { Text(hours, maxLines = 1) },
+                                        )
+                                    }
+                                }
+                                place.cuisine?.let { cuisine ->
+                                    AssistChip(
+                                        onClick = {},
+                                        leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(cuisine, maxLines = 1) },
+                                    )
+                                }
+                                place.wheelchair?.takeIf { it == "yes" }?.let {
+                                    AssistChip(
+                                        onClick = {},
+                                        leadingIcon = { Icon(Icons.Filled.Accessible, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Accessible") },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Coordinates (tap to copy)
+                        val coordsStr = String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp)
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsStr))
+                                    Toast.makeText(context, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                                },
+                        ) {
+                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(coordsStr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        // Reviews Section (real Google Places reviews when API key returns them)
+                        val reviews = richInfo?.reviews.orEmpty()
+                        if (reviews.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.RateReview, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Text("Reviews", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                reviews.forEach { review ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = review.authorName,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Icon(Icons.Filled.Star, contentDescription = null, tint = Color(0xFFFBBC04), modifier = Modifier.size(14.dp))
+                                                    Text(
+                                                        text = String.format(Locale.US, "%.1f", review.rating),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                    review.relativeTime?.let { rt ->
+                                                        Text(
+                                                            text = "· $rt",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = review.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 5,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (!isFetchingRich && placesApiKey.isBlank()) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                            Text(
+                                text = "See live reviews on Google Maps →",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .clickable(onClick = openExternalGoogleMaps),
+                            )
                         }
                     }
                 }
@@ -2555,17 +2861,16 @@ fun LiveMapView(
     }
 
     // Tile Source, Dark Filter, Overlays & Live Places sync
-    val aerial = provider == MapProviderId.OPEN_STREET_MAP &&
+    val isAerial = provider == MapProviderId.OPEN_STREET_MAP &&
         basemapId in listOf("osm_satellite", "osm_satellite_hybrid")
-    val zoom = initialCamera.zoom.toInt()
-    val detail = aerial && zoom >= IndependentSatelliteSources.DETAIL_ZOOM
-    val layers = MapTileSources.resolveOverlays(provider, basemapId, zoom.coerceAtMost(19))
-    LaunchedEffect(provider, basemapId, detail, layers) {
+    LaunchedEffect(provider, basemapId) {
         if (isDisposed) return@LaunchedEffect
         runCatching {
+            val zoom = initialCamera.zoom.toInt().coerceIn(0, 19)
             val tileSource = MapTileSources.resolve(provider, basemapId, zoom)
+            val layers = MapTileSources.resolveOverlays(provider, basemapId, zoom)
             AppLogger.i("Map", "Provider=$provider basemap=${basemapId ?: "default"} tileSource=${tileSource.name()}")
-            mapView.maxZoomLevel = if (aerial) 19.0 else 21.0
+            mapView.maxZoomLevel = if (isAerial || provider == MapProviderId.ARCGIS) 19.0 else 21.0
             if (mapView.tileProvider.tileSource != tileSource) mapView.setTileSource(tileSource)
             mapView.isTilesScaledToDpi = (tileSource.tileSizePixels == 256)
 
@@ -2594,9 +2899,7 @@ fun LiveMapView(
                 val tileProvider = MapTileProviderBasic(context, overlaySource)
                 // Secondary layers need their own redraw notification after asynchronous downloads.
                 tileProvider.tileRequestCompleteHandlers.addAll(mapView.tileProvider.tileRequestCompleteHandlers)
-                if (overlaySource === MapTileSources.OpenAerial) {
-                    tileProvider.setTileLoadFailureImage(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-                }
+                tileProvider.setTileLoadFailureImage(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                 val newOverlay = TilesOverlay(tileProvider, context).apply {
                     loadingBackgroundColor = android.graphics.Color.TRANSPARENT
                     loadingLineColor = android.graphics.Color.TRANSPARENT

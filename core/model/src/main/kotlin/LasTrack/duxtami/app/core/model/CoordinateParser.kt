@@ -21,15 +21,22 @@ object CoordinateParser {
     private val url = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
     private val dms = Regex("""(\d{1,2})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([NSns])[,\s]+(\d{1,3})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([EWew])""")
 
+    private val googleMapsHostRegex = Regex("""^(?:(?:www|maps)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2,3})$""")
+    private val htmlRedirectRegex = Regex(
+        """(?:<meta[^>]+http-equiv=["']?refresh["']?[^>]+url=([^"'>\s]+)|<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']|<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["'])""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private fun trusted(uri: URI): Boolean {
-        if (uri.scheme != "https" || uri.rawAuthority != uri.host || uri.host == null) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (uri.scheme != "https" || uri.rawAuthority?.lowercase() != host) return false
         val path = uri.rawPath ?: return false
         val mapsPath = path == "/maps" || path.startsWith("/maps/")
-        return when (uri.host) {
-            "maps.app.goo.gl" -> path.length > 1
-            "goo.gl" -> path.startsWith("/maps/")
-            "maps.google.com" -> mapsPath || path == "/" || path.isEmpty()
-            "google.com", "www.google.com", "www.google.co.in", "google.co.in" -> mapsPath
+        return when {
+            host == "maps.app.goo.gl" -> path.length > 1
+            host == "goo.gl" || host == "g.co" -> path.startsWith("/maps/")
+            host.startsWith("maps.google.") && googleMapsHostRegex.matches(host) -> mapsPath || path == "/" || path.isEmpty()
+            googleMapsHostRegex.matches(host) -> mapsPath
             else -> false
         }
     }
@@ -105,7 +112,7 @@ object CoordinateParser {
                 repeat(5) { hop ->
                     if (!trusted(uri) || !visited.add(uri)) return null
                     fromMap(uri, hint, allowCamera)?.let { return it }
-                    if (uri.host !in setOf("maps.app.goo.gl", "goo.gl")) {
+                    if (uri.host?.lowercase() !in setOf("maps.app.goo.gl", "goo.gl", "g.co")) {
                         placeQuery(uri)?.let(onPlaceQuery)
                         return null
                     }
@@ -141,11 +148,24 @@ object CoordinateParser {
                 val connection = uri.toURL().openConnection() as HttpURLConnection
                 try {
                     connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 3500
-                    connection.readTimeout = 3500
-                    connection.setRequestProperty("User-Agent", "LastTrack/Android")
-                    if (connection.responseCode in listOf(301, 302, 303, 307, 308))
-                        connection.getHeaderField("Location") else null
+                    connection.connectTimeout = 4000
+                    connection.readTimeout = 4000
+                    connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) LastTrack/1.0")
+                    val code = connection.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        connection.getHeaderField("Location")
+                    } else if (code == 200) {
+                        val html = connection.inputStream.bufferedReader().use { r ->
+                            val buf = CharArray(16_384)
+                            val n = r.read(buf)
+                            if (n > 0) String(buf, 0, n) else ""
+                        }
+                        htmlRedirectRegex.find(html)?.let { m ->
+                            (m.groupValues[1].ifBlank { m.groupValues[2].ifBlank { m.groupValues[3] } })
+                                .replace("&amp;", "&")
+                                .takeIf { it.isNotBlank() }
+                        }
+                    } else null
                 } finally {
                     connection.disconnect()
                 }

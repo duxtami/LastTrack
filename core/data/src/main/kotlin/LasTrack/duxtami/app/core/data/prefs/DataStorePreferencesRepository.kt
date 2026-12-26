@@ -56,6 +56,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val autoOpen = booleanPreferencesKey("auto_open_imported")
         val mapboxToken = stringPreferencesKey("mapbox_access_token")
         val mapboxStyle = stringPreferencesKey("mapbox_style_uri")
+        val googlePlacesKey = stringPreferencesKey("google_places_api_key")
         val map3d = booleanPreferencesKey("map_3d")
         val visibleRouteIds = stringSetPreferencesKey("visible_route_ids")
         val lastMapLat = doublePreferencesKey("last_map_lat")
@@ -111,6 +112,7 @@ class DataStorePreferencesRepository @Inject constructor(
             prefs[Keys.autoOpen] = next.autoOpenImported
             prefs[Keys.mapboxToken] = next.mapboxAccessToken
             prefs[Keys.mapboxStyle] = next.mapboxStyleUri
+            prefs[Keys.googlePlacesKey] = next.googlePlacesApiKey
             prefs[Keys.map3d] = next.map3d
             prefs[Keys.visibleRouteIds] = next.visibleRouteIds
             prefs[Keys.lastMapLat] = next.lastMapLat
@@ -165,6 +167,7 @@ class DataStorePreferencesRepository @Inject constructor(
             autoOpenImported = this[Keys.autoOpen] ?: d.autoOpenImported,
             mapboxAccessToken = this[Keys.mapboxToken].orEmpty(),
             mapboxStyleUri = this[Keys.mapboxStyle].orEmpty(),
+            googlePlacesApiKey = this[Keys.googlePlacesKey].orEmpty(),
             map3d = this[Keys.map3d] ?: false,
             visibleRouteIds = this[Keys.visibleRouteIds].orEmpty(),
             lastMapLat = this[Keys.lastMapLat] ?: d.lastMapLat,

@@ -15,8 +15,10 @@ import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -126,6 +128,46 @@ private class MapboxLayers(view: MapView) {
     }
 }
 
+private fun buildSatelliteFallbackStyleJson(includeLabels: Boolean): String {
+    val labelSources = if (includeLabels) {
+        """,
+    "esri-labels": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    },
+    "esri-roads": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    }"""
+    } else ""
+    val labelLayers = if (includeLabels) {
+        """,
+    {"id": "esri-roads-layer", "type": "raster", "source": "esri-roads"},
+    {"id": "esri-labels-layer", "type": "raster", "source": "esri-labels"}"""
+    } else ""
+    return """
+{
+  "version": 8,
+  "name": "Satellite Fallback",
+  "sources": {
+    "esri-sat": {
+      "type": "raster",
+      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+      "tileSize": 256,
+      "maxzoom": 19
+    }$labelSources
+  },
+  "layers": [
+    {"id": "esri-sat-layer", "type": "raster", "source": "esri-sat"}$labelLayers
+  ]
+}
+""".trimIndent()
+}
+
 @Composable
 fun MapboxLiveMap(
     modifier: Modifier,
@@ -145,6 +187,7 @@ fun MapboxLiveMap(
     preferences: AppPreferences,
     onCreated: (MapboxController) -> Unit,
     onSetup: () -> Unit,
+    onSwitchFallbackProvider: () -> Unit = {},
     onCameraChanged: (lat: Double, lon: Double, zoom: Double, bearing: Double, pitch: Double) -> Unit,
     onAutoFitConsumed: (String) -> Unit,
     onViewportChanged: (BoundingBox, Double) -> Unit,
@@ -179,7 +222,8 @@ fun MapboxLiveMap(
 
     val mapView = remember(token) {
         MapboxOptions.accessToken = token
-        MapView(context, MapInitOptions(context, styleUri = null)).apply {
+        // Use TextureView so Mapbox renders reliably inside Compose overlays, sheets, and edge-to-edge layouts.
+        MapView(context, MapInitOptions(context, textureView = true, styleUri = null)).apply {
             mapboxMap.setCamera(
                 CameraOptions.Builder()
                     .center(Point.fromLngLat(initialCamera.longitude, initialCamera.latitude))
@@ -205,6 +249,7 @@ fun MapboxLiveMap(
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
+    var usingSatelliteFallback by remember(mapView) { mutableStateOf(false) }
     var cooldown by remember(mapView) { mutableStateOf(0L) }
     LaunchedEffect(cooldown) {
         if (cooldown > 0) {
@@ -214,12 +259,37 @@ fun MapboxLiveMap(
     }
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
     var retryCount by remember(mapView) { mutableStateOf(0) }
+    val currentBasemapId by rememberUpdatedState(basemapId)
+
+    val applySatelliteFallback: (Boolean) -> Unit = { includeLabels ->
+        val json = buildSatelliteFallbackStyleJson(includeLabels)
+        usingSatelliteFallback = true
+        runCatching {
+            mapView.mapboxMap.loadStyle(json) {
+                layers = MapboxLayers(mapView)
+                styleRevision += 1
+            }
+        }.onFailure { AppLogger.e("Mapbox", "Satellite fallback style failed", it) }
+    }
 
     DisposableEffect(mapView, lifecycleOwner) {
         onCreated(controller)
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         var isDisposed = false
+        var isStarted = false
+        fun ensureStarted() {
+            if (!isDisposed && !isStarted) {
+                isStarted = true
+                runCatching { mapView.onStart() }
+            }
+        }
+        fun ensureStopped() {
+            if (isStarted) {
+                isStarted = false
+                runCatching { mapView.onStop() }
+            }
+        }
         val idleSubscription = mapView.mapboxMap.subscribeMapIdle {
             if (isDisposed) return@subscribeMapIdle
             runCatching {
@@ -231,25 +301,47 @@ fun MapboxLiveMap(
         }
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
             if (isDisposed) return@subscribeMapLoadingError
+            val errorType = runCatching { event.type.name }.getOrDefault("")
             val failure = MapboxRequests.classify(event.message)
-            // Avoid logging signed tile URLs or matching status digits within tile paths or tokens.
+            val isFatal = failure == MapboxFailure.AUTH ||
+                failure == MapboxFailure.LIMIT ||
+                errorType == "STYLE" ||
+                errorType == "SOURCE"
+            // Ignore transient single-tile/sprite/glyph failures unless the style or credentials failed.
+            if (!isFatal) {
+                AppLogger.w("Mapbox", "Non-fatal resource warning ($errorType)")
+                return@subscribeMapLoadingError
+            }
             if (failure == MapboxFailure.LIMIT) {
                 cooldown = MapboxRequests.limit(token, SystemClock.elapsedRealtime())
             }
+            val activeBasemap = currentBasemapId
+            if (IndependentSatelliteSources.isMapboxSatellite(activeBasemap) &&
+                !usingSatelliteFallback &&
+                failure != MapboxFailure.AUTH
+            ) {
+                AppLogger.w("Mapbox", "Falling back to Esri satellite imagery after $failure ($errorType)")
+                loadingError = failure
+                applySatelliteFallback(activeBasemap == IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS)
+                return@subscribeMapLoadingError
+            }
             if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
-                AppLogger.w("Mapbox", "Load failed: $failure")
+                AppLogger.w("Mapbox", "Load failed: $failure ($errorType)")
                 loadingError = failure
             }
         }
         val observer = LifecycleEventObserver { _, event ->
             if (isDisposed) return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_START -> runCatching { mapView.onStart() }
-                Lifecycle.Event.ON_STOP -> runCatching { mapView.onStop() }
+                Lifecycle.Event.ON_START -> ensureStarted()
+                Lifecycle.Event.ON_STOP -> ensureStopped()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            ensureStarted()
+        }
         onDispose {
             isDisposed = true
             runCatching {
@@ -259,7 +351,7 @@ fun MapboxLiveMap(
             runCatching { idleSubscription.cancel() }
             runCatching { errorSubscription.cancel() }
             runCatching { lifecycleOwner.lifecycle.removeObserver(observer) }
-            runCatching { mapView.onStop() }
+            ensureStopped()
             runCatching { mapView.onDestroy() }
         }
     }
@@ -272,19 +364,23 @@ fun MapboxLiveMap(
             "mapbox_studio" -> preferences.mapboxStyleUri.ifBlank { Style.STANDARD }
             else -> Style.STANDARD
         }
-        cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
-        if (cooldown > 0L) {
-            loadingError = MapboxFailure.LIMIT
-            return@LaunchedEffect
-        }
         val styleKey = "$styleUri|$retryCount"
         if (lastLoadedStyleKey == styleKey) return@LaunchedEffect
         lastLoadedStyleKey = styleKey
+        cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
+        if (cooldown > 0L) {
+            loadingError = MapboxFailure.LIMIT
+            if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) {
+                applySatelliteFallback(basemapId == IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS)
+            }
+            return@LaunchedEffect
+        }
+        usingSatelliteFallback = false
         loadingError = null
 
         mapView.mapboxMap.loadStyle(styleUri) { style ->
             if (lastLoadedStyleKey != styleKey) return@loadStyle
-            if (layers == null) layers = MapboxLayers(mapView)
+            layers = MapboxLayers(mapView)
             // Avoid attaching extra DEM tiles onto satellite unless user explicitly enabled 3D
             if (preferences.map3d) {
                 apply3dIfNeeded(style, basemapId, true)
@@ -525,20 +621,36 @@ fun MapboxLiveMap(
     Box(modifier) {
         key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) }
         loadingError?.let { message ->
+            val colorScheme = MaterialTheme.colorScheme
+            val isFallback = usingSatelliteFallback
             Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 100.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 104.dp),
+                color = if (isFallback) colorScheme.surfaceContainerHighest.copy(alpha = 0.94f) else colorScheme.errorContainer,
+                shadowElevation = 6.dp,
                 shape = MaterialTheme.shapes.medium,
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(message.description, style = MaterialTheme.typography.bodySmall)
-                    if (message == MapboxFailure.AUTH) {
-                        TextButton(onClick = onSetup) { Text("Check Mapbox token") }
-                    } else {
-                        TextButton(enabled = cooldown == 0L, onClick = {
-                            retryCount += 1
-                            loadingError = null
-                        }) { Text(if (cooldown > 0L) "Retry in $cooldown s" else "Retry Mapbox") }
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        text = if (isFallback) {
+                            "Showing backup satellite imagery · ${message.description}"
+                        } else {
+                            message.description
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isFallback) colorScheme.onSurface else colorScheme.onErrorContainer,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (message == MapboxFailure.AUTH) {
+                            TextButton(onClick = onSetup) { Text("Check token") }
+                        } else {
+                            TextButton(enabled = cooldown == 0L, onClick = {
+                                retryCount += 1
+                                loadingError = null
+                            }) { Text(if (cooldown > 0L) "Retry in ${cooldown}s" else "Retry Mapbox") }
+                        }
+                        TextButton(onClick = onSwitchFallbackProvider) { Text("OpenStreetMap") }
                     }
                 }
             }

@@ -112,6 +112,7 @@ data class AppPreferences(
     val autoOpenImported: Boolean = true,
     val mapboxAccessToken: String = "",
     val mapboxStyleUri: String = "",
+    val googlePlacesApiKey: String = "",
     val map3d: Boolean = false,
     val visibleRouteIds: Set<String> = emptySet(),
     val lastMapLat: Double = 20.5937,

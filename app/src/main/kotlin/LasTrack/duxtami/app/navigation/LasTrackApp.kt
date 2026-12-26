@@ -420,11 +420,17 @@ fun LasTrackApp(
                             pendingSharedLocation = null
                             onConsumeSharedPlace()
                             scope.launch {
-                                val parsed = CoordinateParser.resolveAndParse(raw)
-                                if (parsed != null) {
-                                    val encTitle = URLEncoder.encode(parsed.suggestedName ?: "Shared Location", "UTF-8")
+                                var placeQuery: String? = null
+                                val parsed = CoordinateParser.resolveAndParse(raw, onPlaceQuery = { placeQuery = it })
+                                val target = parsed ?: placeQuery?.let { q ->
+                                    LasTrack.duxtami.app.ui.maps.PlaceSearchManager.search(q).firstOrNull()?.let { r ->
+                                        CoordinateParser.ParsedCoordinates(r.latitude, r.longitude, r.title)
+                                    }
+                                }
+                                if (target != null) {
+                                    val encTitle = URLEncoder.encode(target.suggestedName ?: "Shared Location", "UTF-8")
                                     AppLogger.i("Nav", "Shared location -> maps")
-                                    navController.navigate("maps?lat=${parsed.latitude}&lon=${parsed.longitude}&title=$encTitle") {
+                                    navController.navigate("maps?lat=${target.latitude}&lon=${target.longitude}&title=$encTitle") {
                                         popUpTo(navController.graph.findStartDestination().id) { saveState = false }
                                         launchSingleTop = true
                                         restoreState = false

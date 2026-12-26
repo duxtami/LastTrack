@@ -266,8 +266,7 @@ object MapTileSources {
                 "osm_topo" -> OsmTopo
                 "osm_cyclosm" -> OsmCyclo
                 "osm_hot" -> OsmHot
-                "osm_satellite", "osm_satellite_hybrid" ->
-                    if (zoom >= IndependentSatelliteSources.DETAIL_ZOOM) OsmStandard else OsmSatellite
+                "osm_satellite", "osm_satellite_hybrid" -> ArcGisWorldImagery
                 else -> OsmStandard
             }
             MapProviderId.MAPBOX -> OsmStandard
@@ -289,9 +288,7 @@ object MapTileSources {
                 else -> emptyList()
             }
             MapProviderId.OPEN_STREET_MAP -> when (basemapId) {
-                "osm_satellite", "osm_satellite_hybrid" -> IndependentSatelliteSources
-                    .satelliteLayers(basemapId == "osm_satellite_hybrid", zoom)
-                    .map { if (it == "aerial") OpenAerial else OsmSatelliteLabels }
+                "osm_satellite_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
                 else -> emptyList()
             }
             else -> emptyList()

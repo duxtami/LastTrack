@@ -100,6 +100,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="maps.app.goo.gl" />
                 <data android:scheme="https" android:host="maps.google.com" />
+                <data android:scheme="https" android:host="maps.google.co.in" />
             </intent-filter>
 
             <!-- Android combines data clauses within a filter, including all path constraints. -->
@@ -110,6 +111,7 @@
                 <data android:scheme="https" android:host="google.com" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="www.google.com" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="goo.gl" android:pathPrefix="/maps/" />
+                <data android:scheme="https" android:host="g.co" android:pathPrefix="/maps/" />
                 <data android:scheme="https" android:host="www.google.co.in" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="google.co.in" android:pathPrefix="/maps" />
             </intent-filter>

@@ -64,6 +64,7 @@ android {
         versionCode = 2
         versionName = "0.2.0"
         resValue("string", "mapbox_access_token", System.getenv("MAPBOX_ACCESS_TOKEN") ?: "")
+        resValue("string", "google_places_api_key", System.getenv("GOOGLE_PLACES_API_KEY") ?: "")
     }
 
     signingConfigs {

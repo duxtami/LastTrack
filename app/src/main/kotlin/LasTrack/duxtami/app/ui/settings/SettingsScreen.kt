@@ -188,6 +188,14 @@ fun SettingsScreen(
             onDismiss = { showMapboxSetup = false },
         )
     }
+    var showGooglePlacesSetup by remember { mutableStateOf(false) }
+    if (showGooglePlacesSetup) {
+        LasTrack.duxtami.app.ui.maps.GooglePlacesSetupDialog(
+            preferences = prefs,
+            onSave = { key -> viewModel.update { it.copy(googlePlacesApiKey = key) } },
+            onDismiss = { showGooglePlacesSetup = false },
+        )
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -394,6 +402,13 @@ fun SettingsScreen(
                         value = if (prefs.mapboxAccessToken.isNotBlank()) "Connected · configure token/style" else "Connect a public access token",
                         shape = GroupedItemShapes.Top,
                         onClick = { showMapboxSetup = true },
+                    )
+                    ExpressiveValueRow(
+                        icon = Icons.Filled.Storefront,
+                        title = "Google Places (Photos & Reviews)",
+                        value = if (prefs.googlePlacesApiKey.isNotBlank()) "Connected · live Google photos & reviews" else "Optional · add API key for live Google data",
+                        shape = GroupedItemShapes.Middle,
+                        onClick = { showGooglePlacesSetup = true },
                     )
                     ExpressiveValueRow(
                         icon = Icons.Filled.Map,
@@ -947,7 +962,9 @@ private fun <T> MarkerStylePickerCard(
                                 text = labelOf(option),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 2,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
