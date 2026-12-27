@@ -69,7 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.automirrored.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -1097,7 +1097,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text("Open on Map", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     )
                 }
                 if (onViewPhoto != null) {
@@ -1110,7 +1110,7 @@ fun PlaceActionBottomSheet(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Filled.Photo, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                             headlineContent = { Text("View Photo", fontWeight = FontWeight.SemiBold) },
-                            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                         )
                     }
                 }
@@ -1123,7 +1123,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text("Edit Place", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1135,7 +1135,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Navigate in Google Maps", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1147,7 +1147,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Copy Coordinates", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1159,7 +1159,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                         headlineContent = { Text("Share Location", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     )
                 }
                 Surface(
