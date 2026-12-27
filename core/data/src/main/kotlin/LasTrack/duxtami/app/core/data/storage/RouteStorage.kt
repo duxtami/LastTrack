@@ -19,6 +19,7 @@ class RouteStorage @Inject constructor(@ApplicationContext private val context: 
 
     fun coordinatesFile(id: String) = File(routeDir(id), "coordinates.ltk")
     fun originalFile(id: String, format: SourceFormat) = File(routeDir(id), "original.${format.extension}")
+    fun modifiedGpxFile(id: String) = File(routeDir(id), "modified.gpx")
     fun tempSourceFile(id: String) = File(routeDir(id), "source.tmp")
 
     /** Scratch space for safe KMZ extraction. Never user-controlled. */

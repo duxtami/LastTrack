@@ -19,9 +19,13 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.Manifest
+import android.content.pm.PackageManager
 import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -37,8 +41,9 @@ class TrackerService : Service() {
     @Inject
     lateinit var recordingManager: TrackRecordingManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var updateJob: Job? = null
+    private var foregroundStarted = false
 
     companion object {
         const val CHANNEL_ID = "lastrack_live_tracking_v2"
@@ -58,8 +63,7 @@ class TrackerService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, TrackerService::class.java).apply { action = ACTION_STOP }
-            context.stopService(intent)
+            runCatching { context.stopService(Intent(context, TrackerService::class.java)) }
         }
     }
 
@@ -69,44 +73,86 @@ class TrackerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val status = recordingManager.status.value
         when (intent?.action) {
+            ACTION_STOP -> {
+                stopTrackingForeground()
+                return START_NOT_STICKY
+            }
             ACTION_PAUSE -> {
+                if (status == RecordingStatus.IDLE) {
+                    stopTrackingForeground()
+                    return START_NOT_STICKY
+                }
                 recordingManager.pauseRecording()
+                if (!foregroundStarted && !ensureForeground(isRecording = false)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 pushCurrentNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_RESUME -> {
+                if (status == RecordingStatus.IDLE) {
+                    stopTrackingForeground()
+                    return START_NOT_STICKY
+                }
                 recordingManager.resumeRecording()
+                if (!foregroundStarted && !ensureForeground(isRecording = true)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 pushCurrentNotification()
-                return START_STICKY
-            }
-            ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                startNotificationUpdates()
                 return START_NOT_STICKY
+            }
+            null -> {
+                // Process was killed and restarted by the OS; never launch a bogus location FGS when IDLE.
+                if (status == RecordingStatus.IDLE) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
 
-        val notification = buildLiveNotification(
-            isRecording = true,
-            stats = recordingManager.stats.value,
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                } else {
-                    0
-                },
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val isRecording = recordingManager.status.value != RecordingStatus.PAUSED
+        if (!ensureForeground(isRecording = isRecording)) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         startNotificationUpdates()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun ensureForeground(isRecording: Boolean): Boolean {
+        val notification = buildLiveNotification(
+            isRecording = isRecording,
+            stats = recordingManager.stats.value,
+        )
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            foregroundStarted = true
+            true
+        } catch (_: RuntimeException) {
+            // Handles ForegroundServiceStartNotAllowedException / SecurityException on API 31–35
+            false
+        }
+    }
+
+    private fun stopTrackingForeground() {
+        updateJob?.cancel()
+        foregroundStarted = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     private fun startNotificationUpdates() {
@@ -116,8 +162,7 @@ class TrackerService : Service() {
                 delay(1000L)
                 val status = recordingManager.status.value
                 if (status == RecordingStatus.IDLE) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopTrackingForeground()
                     break
                 }
                 pushCurrentNotification()
@@ -128,6 +173,11 @@ class TrackerService : Service() {
     private fun pushCurrentNotification() {
         val status = recordingManager.status.value
         if (status == RecordingStatus.IDLE) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = buildLiveNotification(
             isRecording = status == RecordingStatus.RECORDING,
@@ -242,6 +292,8 @@ class TrackerService : Service() {
 
     override fun onDestroy() {
         updateJob?.cancel()
+        serviceScope.cancel()
+        foregroundStarted = false
         super.onDestroy()
     }
 

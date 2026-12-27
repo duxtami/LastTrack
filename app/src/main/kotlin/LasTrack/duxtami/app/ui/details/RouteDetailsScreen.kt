@@ -276,8 +276,11 @@ fun RouteDetailsScreen(
             routeName = loaded.route.name,
             onConfirm = {
                 deleting = false
-                RouteImageStore.deleteImage(context, loaded.route.id)
-                viewModel.delete(onDone = onBack)
+                val routeId = loaded.route.id
+                viewModel.delete(onDone = {
+                    RouteImageStore.deleteImage(context, routeId)
+                    onBack()
+                })
             },
             onDismiss = { deleting = false },
         )

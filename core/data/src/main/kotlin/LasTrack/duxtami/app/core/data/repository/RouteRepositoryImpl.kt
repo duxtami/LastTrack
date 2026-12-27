@@ -47,23 +47,30 @@ class RouteRepositoryImpl @Inject constructor(
     override suspend fun saveRoute(route: GeoRoute, originalFilePath: String): RouteSummary = withContext(io) {
         val format = route.sourceFormat
         val dir = storage.routeDir(route.id).also { it.mkdirs() }
-        val original = storage.originalFile(route.id, format)
-        File(originalFilePath).copyTo(original, overwrite = true)
-        val coordinates = storage.coordinatesFile(route.id)
-        coordinates.outputStream().buffered(64 * 1024).use { RouteBinaryCodec.write(it, route.segments, route.waypoints) }
-        val s = route.stats
-        val entity = RouteEntity(
-            id = route.id, name = route.name, fileName = route.sourceFile ?: original.name, format = format.name,
-            fileSizeBytes = original.length(), distanceMeters = s.distanceMeters, durationMillis = s.durationMillis,
-            elevationGainMeters = s.elevationGainMeters, elevationLossMeters = s.elevationLossMeters,
-            maxElevationMeters = s.maxElevationMeters, minElevationMeters = s.minElevationMeters,
-            averageSpeedMps = s.averageSpeedMetersPerSecond, pointCount = s.pointCount, segmentCount = s.segmentCount,
-            waypointCount = s.waypointCount, description = route.metadata.description, importedAt = route.createdAt,
-            coordinatesPath = coordinates.absolutePath, originalPath = original.absolutePath,
-        )
-        check(dir.exists())
-        dao.insert(entity)
-        entity.toSummary()
+        try {
+            val original = storage.originalFile(route.id, format)
+            File(originalFilePath).copyTo(original, overwrite = true)
+            val coordinates = storage.coordinatesFile(route.id)
+            coordinates.outputStream().buffered(64 * 1024).use {
+                RouteBinaryCodec.write(it, route.segments, route.waypoints)
+            }
+            val s = route.stats
+            val entity = RouteEntity(
+                id = route.id, name = route.name, fileName = route.sourceFile ?: original.name, format = format.name,
+                fileSizeBytes = original.length(), distanceMeters = s.distanceMeters, durationMillis = s.durationMillis,
+                elevationGainMeters = s.elevationGainMeters, elevationLossMeters = s.elevationLossMeters,
+                maxElevationMeters = s.maxElevationMeters, minElevationMeters = s.minElevationMeters,
+                averageSpeedMps = s.averageSpeedMetersPerSecond, pointCount = s.pointCount, segmentCount = s.segmentCount,
+                waypointCount = s.waypointCount, description = route.metadata.description, importedAt = route.createdAt,
+                coordinatesPath = coordinates.absolutePath, originalPath = original.absolutePath,
+            )
+            check(dir.exists())
+            dao.insert(entity)
+            entity.toSummary()
+        } catch (e: Exception) {
+            runCatching { storage.deleteRoute(route.id) }
+            throw e
+        }
     }
 
     override fun observeRoutes(): Flow<List<RouteSummary>> = dao.observeAll().map { list -> list.map { it.toSummary() } }
@@ -91,7 +98,15 @@ class RouteRepositoryImpl @Inject constructor(
     override suspend fun renameRoute(id: String, newName: String) {
         val name = newName.trim()
         require(name.isNotEmpty()) { "Name must not be blank" }
-        withContext(io) { if (dao.rename(id, name) == 0) throw RouteNotFoundException(id) }
+        withContext(io) {
+            if (dao.rename(id, name) == 0) throw RouteNotFoundException(id)
+            val modifiedFile = storage.modifiedGpxFile(id)
+            if (modifiedFile.exists()) {
+                val entity = dao.get(id) ?: return@withContext
+                val geometry = readGeometry(entity)
+                writeGpxAtomically(modifiedFile, name, geometry.segments, geometry.waypoints, entity.description)
+            }
+        }
     }
 
     override suspend fun reverseRoute(id: String): RouteSummary = withContext(io) {
@@ -99,10 +114,31 @@ class RouteRepositoryImpl @Inject constructor(
         val geometry = readGeometry(entity)
         val reversedSegments = geometry.segments.reversed().map { it.reversed() }
         val reversedWaypoints = geometry.waypoints.reversed()
+
         val coordinates = File(entity.coordinatesPath)
-        coordinates.outputStream().buffered(64 * 1024).use {
-            RouteBinaryCodec.write(it, reversedSegments, reversedWaypoints)
+        val tmpCoords = File(coordinates.parentFile, "${coordinates.name}.tmp")
+        try {
+            tmpCoords.outputStream().buffered(64 * 1024).use {
+                RouteBinaryCodec.write(it, reversedSegments, reversedWaypoints)
+            }
+            if (!tmpCoords.renameTo(coordinates)) {
+                tmpCoords.copyTo(coordinates, overwrite = true)
+                tmpCoords.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tmpCoords.delete() }
+            throw e
         }
+
+        // Persist an exportable GPX reflecting the reversed direction so Share/Export match the map.
+        writeGpxAtomically(
+            storage.modifiedGpxFile(id),
+            entity.name,
+            reversedSegments,
+            reversedWaypoints,
+            entity.description,
+        )
+
         val stats = LasTrack.duxtami.app.core.parser.RouteStatsCalculator.calculate(
             reversedSegments,
             reversedWaypoints.size,
@@ -131,21 +167,58 @@ class RouteRepositoryImpl @Inject constructor(
 
     override suspend fun exportRoute(id: String, destinationUri: String) = withContext(io) {
         val entity = dao.get(id) ?: throw RouteNotFoundException(id)
-        val out = context.contentResolver.openOutputStream(Uri.parse(destinationUri), "w")
+        val exportSource = exportableFile(entity)
+        if (!exportSource.exists()) throw IOException("Route source file missing")
+        val out = context.contentResolver.openOutputStream(Uri.parse(destinationUri), "wt")
             ?: throw IOException("Cannot open destination")
-        out.use { stream -> FileInputStream(entity.originalPath).use { it.copyTo(stream) } }
+        out.use { stream -> FileInputStream(exportSource).use { it.copyTo(stream) } }
         Unit
     }
 
     override suspend fun prepareShare(id: String): ShareRequest = withContext(io) {
         val entity = dao.get(id) ?: throw RouteNotFoundException(id)
-        val format = entity.sourceFormat()
+        val modified = storage.modifiedGpxFile(id)
+        val useModified = modified.exists()
+        val format = if (useModified) LasTrack.duxtami.app.core.model.SourceFormat.GPX else entity.sourceFormat()
+        val exportSource = if (useModified) modified else File(entity.originalPath)
+        if (!exportSource.exists()) throw IOException("Route source file missing")
+
         val shareDir = storage.shareDir()
-        shareDir.listFiles()?.forEach { it.delete() } // keep the cache tidy: one share at a time
-        val target = File(shareDir, sanitizeFileName(entity.name) + "." + format.extension)
-        File(entity.originalPath).copyTo(target, overwrite = true)
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        shareDir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+        val baseName = sanitizeFileName(entity.name).removeSuffix(".${format.extension}")
+            .ifBlank { "route" }
+        val target = File(shareDir, "$baseName.${format.extension}")
+        exportSource.copyTo(target, overwrite = true)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
         ShareRequest(uri.toString(), format.mimeType, target.name)
+    }
+
+    private fun exportableFile(entity: RouteEntity): File {
+        val modified = storage.modifiedGpxFile(entity.id)
+        return if (modified.exists()) modified else File(entity.originalPath)
+    }
+
+    private fun writeGpxAtomically(
+        target: File,
+        name: String,
+        segments: List<LasTrack.duxtami.app.core.model.GeoSegment>,
+        waypoints: List<LasTrack.duxtami.app.core.model.GeoWaypoint>,
+        description: String?,
+    ) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                LasTrack.duxtami.app.core.parser.GpxWriter.write(writer, name, segments, waypoints, description)
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }
+            throw e
+        }
     }
 
     private fun readGeometry(entity: RouteEntity): RouteGeometry {
@@ -154,7 +227,10 @@ class RouteRepositoryImpl @Inject constructor(
     }
 
     private fun sanitizeFileName(name: String): String {
-        val cleaned = name.map { if (it.isLetterOrDigit() || it in " ._-") it else '_' }.joinToString("").trim().take(80)
+        val cleaned = name.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }
+            .joinToString("")
+            .trim('.', ' ')
+            .take(80)
         return cleaned.ifEmpty { "route" }
     }
 }

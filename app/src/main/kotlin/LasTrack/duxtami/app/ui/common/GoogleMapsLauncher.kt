@@ -36,13 +36,19 @@ object GoogleMapsLauncher {
      * Opens specific coordinates directly in official Google Maps app.
      */
     fun openCoordinates(context: Context, latitude: Double, longitude: Double, label: String? = null) {
-        val query = if (!label.isNullOrBlank()) {
-            "$latitude,$longitude(${Uri.encode(label)})"
+        val sanitizedLabel = label?.replace('(', ' ')?.replace(')', ' ')?.trim()?.ifEmpty { null }
+        val query = if (sanitizedLabel != null) {
+            "$latitude,$longitude(${Uri.encode(sanitizedLabel)})"
         } else {
             "$latitude,$longitude"
         }
         val uri = Uri.parse("geo:$latitude,$longitude?q=$query")
-        val webFallback = Uri.parse("https://www.google.com/maps/search/?api=1&query=$latitude,$longitude")
+        val fallbackQuery = if (sanitizedLabel != null) {
+            Uri.encode("$latitude,$longitude ($sanitizedLabel)")
+        } else {
+            "$latitude,$longitude"
+        }
+        val webFallback = Uri.parse("https://www.google.com/maps/search/?api=1&query=$fallbackQuery")
         launchIntent(context, uri, webFallback)
     }
 
@@ -57,7 +63,7 @@ object GoogleMapsLauncher {
             val fallbackIntent = Intent(Intent.ACTION_VIEW, fallbackUri).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
-            context.startActivity(fallbackIntent)
+            runCatching { context.startActivity(fallbackIntent) }
         }
     }
 }

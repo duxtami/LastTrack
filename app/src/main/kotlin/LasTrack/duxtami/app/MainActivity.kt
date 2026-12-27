@@ -66,6 +66,9 @@ class MainViewModel @Inject constructor(
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    @javax.inject.Inject
+    lateinit var recordingManager: LasTrack.duxtami.app.ui.maps.TrackRecordingManager
+
     private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +76,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIncomingIntent(intent)
         setContent { Root() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        recordingManager.setAppForeground(true)
+    }
+
+    override fun onStop() {
+        recordingManager.setAppForeground(false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -32,6 +32,7 @@ data class RoutesUiState(
 @HiltViewModel
 class RoutesViewModel @Inject constructor(
     repository: RouteRepository,
+    private val preferences: LasTrack.duxtami.app.core.model.PreferencesRepository,
     private val actions: RouteActions,
 ) : ViewModel() {
     private val query = MutableStateFlow("")
@@ -54,7 +55,18 @@ class RoutesViewModel @Inject constructor(
     fun onFormatChange(value: SourceFormat?) { format.value = value }
 
     fun rename(id: String, name: String) = viewModelScope.launch { _messages.send(actions.rename(id, name)) }
-    fun delete(id: String) = viewModelScope.launch { _messages.send(actions.delete(id)) }
+    fun delete(id: String) = viewModelScope.launch {
+        val msg = actions.delete(id)
+        if (msg == UiMessage.DELETED) {
+            preferences.update {
+                it.copy(
+                    visibleRouteIds = it.visibleRouteIds - id,
+                    activeRouteId = if (it.activeRouteId == id) null else it.activeRouteId,
+                )
+            }
+        }
+        _messages.send(msg)
+    }
     fun export(id: String, uri: String) = viewModelScope.launch { _messages.send(actions.export(id, uri)) }
 
     suspend fun prepareShare(id: String): ShareRequest? =

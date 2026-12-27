@@ -29,21 +29,25 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
+import LasTrack.duxtami.app.core.parser.GpxWriter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -78,7 +82,7 @@ class TrackRecordingManager @Inject constructor(
     private val places: SavedPlacesRepository,
     private val routeRepository: RouteRepository,
 ) {
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     private val _status = MutableStateFlow(RecordingStatus.IDLE)
@@ -109,13 +113,18 @@ class TrackRecordingManager @Inject constructor(
     private var lastRecordedElevation: Double? = null
     private val fixFilter = RecordingFixFilter()
     private val segmentStarts = mutableListOf(0)
-    val recordedSegmentStarts: List<Int> get() = segmentStarts.toList()
+    val recordedSegmentStarts: List<Int> get() = synchronized(segmentStarts) { segmentStarts.toList() }
     private var pendingSegment = false
     private var lastAcceptedLocation: Location? = null
     private var lastGpsFixNanos: Long = 0L
     private var segmentStartNanos = 0L
     private var recordingEpoch = 0L
-    private var updatesStarted = false
+    private val sessionSeq = AtomicLong(0L)
+    @Volatile private var activeSessionId = 0L
+    private val isSaving = AtomicBoolean(false)
+    private var gpsRegistered = false
+    private var secondaryRegistered = false
+    @Volatile private var appInForeground = true
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
@@ -150,41 +159,75 @@ class TrackRecordingManager @Inject constructor(
 
         @Deprecated("Deprecated in Java")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
+        override fun onProviderEnabled(provider: String) {
+            if (appInForeground || _status.value != RecordingStatus.IDLE) {
+                startLocationUpdates()
+            }
+        }
+        override fun onProviderDisabled(provider: String) {
+            if (provider == LocationManager.GPS_PROVIDER) gpsRegistered = false
+        }
     }
 
     init {
         startLocationUpdates()
     }
 
+    fun setAppForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+        if (inForeground) {
+            startLocationUpdates()
+        } else if (_status.value == RecordingStatus.IDLE) {
+            stopLocationUpdates()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopLocationUpdates() {
+        val manager = locationManager ?: return
+        if (!gpsRegistered && !secondaryRegistered) return
+        runCatching { manager.removeUpdates(locationListener) }
+        gpsRegistered = false
+        secondaryRegistered = false
+    }
+
     @SuppressLint("MissingPermission")
     fun startLocationUpdates() {
-        if (locationManager == null || updatesStarted) return
+        val manager = locationManager ?: return
+        if (gpsRegistered && secondaryRegistered) return
         try {
-            val providers = locationManager.getProviders(true)
-            if (LocationManager.GPS_PROVIDER in providers) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener)
+            val providers = manager.getProviders(true)
+            var anyRegistered = gpsRegistered || secondaryRegistered
+            if (!gpsRegistered && LocationManager.GPS_PROVIDER in providers) {
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener)
+                gpsRegistered = true
+                anyRegistered = true
             }
-            val fused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers
-            if (!fused && LocationManager.NETWORK_PROVIDER in providers) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1500L, 0f, locationListener)
+            if (!secondaryRegistered) {
+                val fused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers
+                if (fused) {
+                    manager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000L, 0f, locationListener)
+                    secondaryRegistered = true
+                    anyRegistered = true
+                } else if (LocationManager.NETWORK_PROVIDER in providers) {
+                    manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1500L, 0f, locationListener)
+                    secondaryRegistered = true
+                    anyRegistered = true
+                }
             }
-            if (fused) {
-                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000L, 0f, locationListener)
-            }
-            updatesStarted = true
-            val best = bestLastKnownLocation()
-            if (best != null) {
-                _currentLocation.value = GeoPoint(
-                    latitude = best.latitude,
-                    longitude = best.longitude,
-                    elevation = if (best.hasAltitude()) best.altitude else null,
-                    timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
-                )
+            if (anyRegistered) {
+                val best = bestLastKnownLocation()
+                if (best != null) {
+                    _currentLocation.value = GeoPoint(
+                        latitude = best.latitude,
+                        longitude = best.longitude,
+                        elevation = if (best.hasAltitude()) best.altitude else null,
+                        timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
+                    )
+                }
             }
         } catch (_: SecurityException) {
-            // Permissions handled by UI launcher
+            // Permissions handled by UI launcher; keep flags false so retries succeed after grant.
         }
     }
 
@@ -228,17 +271,23 @@ class TrackRecordingManager @Inject constructor(
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
         val manager = locationManager ?: return false
-        if (!runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return false
-        if (_status.value != RecordingStatus.IDLE) return false
+        val gpsEnabled = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        val fusedEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { manager.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+        if (!gpsEnabled && !fusedEnabled) return false
+        if (_status.value != RecordingStatus.IDLE || isSaving.get()) return false
         try {
             TrackerService.start(context)
         } catch (_: RuntimeException) {
             return false
         }
+        activeSessionId = sessionSeq.incrementAndGet()
         _status.value = RecordingStatus.RECORDING
         fixFilter.reset()
-        segmentStarts.clear()
-        segmentStarts.add(0)
+        synchronized(segmentStarts) {
+            segmentStarts.clear()
+            segmentStarts.add(0)
+        }
         pendingSegment = false
         lastAcceptedLocation = null
         segmentStartNanos = SystemClock.elapsedRealtimeNanos()
@@ -269,6 +318,7 @@ class TrackRecordingManager @Inject constructor(
     }
 
     fun resumeRecording() {
+        if (isSaving.get()) return
         if (_status.value == RecordingStatus.PAUSED) {
             pendingSegment = true
             fixFilter.reset()
@@ -284,86 +334,132 @@ class TrackRecordingManager @Inject constructor(
 
     fun stopAndDiscard() {
         runCatching { TrackerService.stop(context) }
+        activeSessionId = sessionSeq.incrementAndGet()
         _status.value = RecordingStatus.IDLE
         timerJob?.cancel()
+        timerJob = null
         recordedWaypoints.clear()
+        synchronized(segmentStarts) {
+            segmentStarts.clear()
+            segmentStarts.add(0)
+        }
+        pendingSegment = false
+        lastAcceptedLocation = null
+        lastGpsFixNanos = 0L
+        segmentStartNanos = 0L
+        totalDistanceMeters = 0.0
+        elevationGainMeters = 0.0
+        lastRecordedElevation = null
+        accumulatedDurationMillis = 0L
+        fixFilter.reset()
         _recordedPoints.value = emptyList()
         _stats.value = RecordingStats()
+        if (!appInForeground) stopLocationUpdates()
     }
 
     suspend fun stopAndSave(trackName: String? = null, description: String? = null): GeoRoute? {
-        if (_status.value == RecordingStatus.RECORDING) pauseRecording()
-        val rawPoints = _recordedPoints.value
-        val points = rawPoints
-        if (points.isEmpty()) {
-            stopAndDiscard()
-            return null
-        }
-
-        val name = trackName?.trim()?.ifEmpty { null }
-            ?: ("Track " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date()))
-
-        val segments = (segmentStarts + points.size).zipWithNext().mapNotNull { (start, end) ->
-            if (end <= start) return@mapNotNull null
-            val builder = GeoSegmentBuilder(end - start)
-            points.subList(start, end).forEach { point ->
-                builder.add(point.latitude, point.longitude, point.elevation ?: Double.NaN, point.timestamp ?: GeoSegment.TIME_UNKNOWN)
+        if (!isSaving.compareAndSet(false, true)) return null
+        val savedSessionId = activeSessionId
+        try {
+            if (_status.value == RecordingStatus.RECORDING) pauseRecording()
+            val points = _recordedPoints.value.toList()
+            val startsSnapshot = synchronized(segmentStarts) { segmentStarts.toList() }
+            val waypointsList = ArrayList(recordedWaypoints)
+            if (points.isEmpty()) {
+                if (activeSessionId == savedSessionId) stopAndDiscard()
+                return null
             }
-            builder.build(name = name, kind = SegmentKind.TRACK)
+
+            val name = trackName?.trim()?.ifEmpty { null }
+                ?: ("Track " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date()))
+
+            val route = withContext(Dispatchers.IO) {
+                val segments = (startsSnapshot + points.size).zipWithNext().mapNotNull { (start, end) ->
+                    if (end <= start || start < 0 || end > points.size) return@mapNotNull null
+                    val builder = GeoSegmentBuilder(end - start)
+                    points.subList(start, end).forEach { point ->
+                        builder.add(
+                            point.latitude,
+                            point.longitude,
+                            point.elevation ?: Double.NaN,
+                            point.timestamp ?: GeoSegment.TIME_UNKNOWN,
+                        )
+                    }
+                    builder.build(name = name, kind = SegmentKind.TRACK)
+                }
+                if (segments.isEmpty()) return@withContext null
+
+                val computedStats = RouteStatsCalculator.calculate(segments, waypointsList.size)
+                val id = UUID.randomUUID().toString()
+                val safeBase = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(32).ifBlank { "track" }
+                val gpxFileName = "rec_${safeBase}_${id.take(6)}.gpx"
+                val finalDesc = description?.trim()?.takeIf { it.isNotEmpty() } ?: "Recorded live in LastTrack"
+
+                val built = GeoRoute(
+                    id = id,
+                    name = name,
+                    sourceFile = gpxFileName,
+                    sourceFormat = SourceFormat.GPX,
+                    segments = segments,
+                    waypoints = waypointsList,
+                    metadata = RouteMetadata(description = finalDesc),
+                    stats = computedStats,
+                    createdAt = System.currentTimeMillis(),
+                )
+
+                val tempFile = File(context.cacheDir, gpxFileName)
+                try {
+                    tempFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        GpxWriter.write(built, writer)
+                    }
+                    routeRepository.saveRoute(built, tempFile.absolutePath)
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+                built
+            }
+
+            if (activeSessionId == savedSessionId) {
+                stopAndDiscard()
+            }
+            return route
+        } finally {
+            isSaving.set(false)
         }
-
-        val waypointsList = ArrayList(recordedWaypoints)
-
-        val computedStats = RouteStatsCalculator.calculate(segments, waypointsList.size)
-        val id = UUID.randomUUID().toString()
-        val safeBase = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(32).ifBlank { "track" }
-        val gpxFileName = "rec_${safeBase}_${id.take(6)}.gpx"
-        val finalDesc = description?.trim()?.takeIf { it.isNotEmpty() } ?: "Recorded live in LastTrack"
-
-        val route = GeoRoute(
-            id = id,
-            name = name,
-            sourceFile = gpxFileName,
-            sourceFormat = SourceFormat.GPX,
-            segments = segments,
-            waypoints = waypointsList,
-            metadata = RouteMetadata(description = finalDesc),
-            stats = computedStats,
-            createdAt = System.currentTimeMillis(),
-        )
-
-        val tempFile = File(context.cacheDir, gpxFileName)
-        tempFile.writeText(generateGpx(route))
-
-        routeRepository.saveRoute(route, tempFile.absolutePath)
-        tempFile.delete()
-
-        stopAndDiscard()
-        return route
     }
 
     suspend fun setParkedBike(note: String): Boolean {
-        val fix = bestLastKnownLocation()?.takeIf { it.accuracy <= 25f } ?: return false
+        val freshFix = bestLastKnownLocation()?.takeIf { it.accuracy <= 25f }
+        val lat: Double
+        val lon: Double
+        if (freshFix != null) {
+            lat = freshFix.latitude
+            lon = freshFix.longitude
+        } else {
+            val cached = _currentLocation.value ?: _recordedPoints.value.lastOrNull() ?: return false
+            lat = cached.latitude
+            lon = cached.longitude
+        }
         return markParking(SavedPlace(
             id = "lasttrack-current-parking-" + UUID.randomUUID(),
             name = "Parked Bike",
             category = PlaceCategory.PARKING,
-            latitude = fix.latitude,
-            longitude = fix.longitude,
+            latitude = lat,
+            longitude = lon,
             reminderNote = note.trim().ifEmpty { null },
             iconKey = "parking",
         ), fromMap = true)
     }
 
     suspend fun markParking(place: SavedPlace, fromMap: Boolean = false): Boolean {
-        val session = startTimeMillis
+        val session = activeSessionId
         val recording = status.value != RecordingStatus.IDLE
         val saved = try {
             places.markParking(place, fromMap)
-        } catch (e: android.database.sqlite.SQLiteException) {
+        } catch (_: android.database.sqlite.SQLiteException) {
             return false
         }
-        if (recording && session == startTimeMillis && status.value != RecordingStatus.IDLE) {
+        if (recording && session == activeSessionId && status.value != RecordingStatus.IDLE) {
             // Snapshot only explicit parking actions made during this recording.
             val point = saved.parkingWaypoint()
             recordedWaypoints.removeAll { it.name == "Parked Bike" &&
@@ -375,7 +471,9 @@ class TrackRecordingManager @Inject constructor(
     }
 
     fun clearParkedBike() {
-        scope.launch { places.clearParking() }
+        scope.launch {
+            runCatching { places.clearParking() }
+        }
     }
 
     fun addWaypoint(name: String, description: String? = null): Boolean {
@@ -417,15 +515,17 @@ class TrackRecordingManager @Inject constructor(
             latitude = loc.latitude,
             longitude = loc.longitude,
             elevation = loc.altitude.takeIf {
-                loc.hasAltitude() && it.isFinite() && (!loc.hasVerticalAccuracy() || loc.verticalAccuracyMeters <= 15f)
+                loc.hasAltitude() && it.isFinite() && (!loc.hasVerticalAccuracy() || loc.verticalAccuracyMeters <= 25f)
             },
-            timestamp = recordingEpoch + loc.elapsedRealtimeNanos / 1_000_000L - startTimeMillis,
+            timestamp = recordingEpoch + (loc.elapsedRealtimeNanos / 1_000_000L - startTimeMillis).coerceAtLeast(0L),
         )
         _currentLocation.value = point
 
         val currentList = _recordedPoints.value
         if (pendingSegment) {
-            if (segmentStarts.last() != currentList.size) segmentStarts.add(currentList.size)
+            synchronized(segmentStarts) {
+                if (segmentStarts.lastOrNull() != currentList.size) segmentStarts.add(currentList.size)
+            }
             pendingSegment = false
         }
         val lastPoint = if (lastAcceptedLocation == null) null else currentList.lastOrNull()
@@ -439,17 +539,20 @@ class TrackRecordingManager @Inject constructor(
 
             point.elevation?.let { ele ->
                 val prevEle = lastRecordedElevation
-                if (prevEle != null && ele > prevEle + 3.0) {
+                if (prevEle != null && ele - prevEle >= 3.0) {
                     elevationGainMeters += (ele - prevEle)
                     lastRecordedElevation = ele
                 }
-                if (prevEle == null || ele < prevEle - 3.0) lastRecordedElevation = ele
+                if (prevEle == null || prevEle - ele >= 3.0) lastRecordedElevation = ele
             }
         } else {
             lastRecordedElevation = point.elevation
         }
 
-        val updated = currentList + point
+        val updated = ArrayList<GeoPoint>(currentList.size + 1).apply {
+            addAll(currentList)
+            add(point)
+        }
         _recordedPoints.value = updated
         lastAcceptedLocation = Location(loc)
 
@@ -488,42 +591,4 @@ class TrackRecordingManager @Inject constructor(
             }
         }
     }
-
-    private fun generateGpx(route: GeoRoute): String {
-        val sb = StringBuilder()
-        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append("\n")
-        sb.append("""<gpx version="1.1" creator="LastTrack" xmlns="http://www.topografix.com/GPX/1/1">""").append("\n")
-        sb.append("  <metadata><name>").append(escapeXml(route.name)).append("</name></metadata>\n")
-
-        route.waypoints.forEach { wp ->
-            sb.append("""  <wpt lat="${wp.latitude}" lon="${wp.longitude}">""").append("\n")
-            sb.append("    <name>").append(escapeXml(wp.name ?: "Waypoint")).append("</name>\n")
-            if (wp.description != null) sb.append("    <desc>").append(escapeXml(wp.description!!)).append("</desc>\n")
-            sb.append("  </wpt>\n")
-        }
-
-        route.segments.forEach { seg ->
-            sb.append("  <trk>\n    <name>").append(escapeXml(route.name)).append("</name>\n    <trkseg>\n")
-            for (i in 0 until seg.size) {
-                val pt = seg[i]
-                sb.append("""      <trkpt lat="${pt.latitude}" lon="${pt.longitude}">""").append("\n")
-                pt.elevation?.let { sb.append("        <ele>").append(it).append("</ele>\n") }
-                pt.timestamp?.let {
-                    val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
-                    sb.append("        <time>").append(iso).append("</time>\n")
-                }
-                sb.append("      </trkpt>\n")
-            }
-            sb.append("    </trkseg>\n  </trk>\n")
-        }
-        sb.append("</gpx>\n")
-        return sb.toString()
-    }
-
-    private fun escapeXml(input: String): String =
-        input.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
 }

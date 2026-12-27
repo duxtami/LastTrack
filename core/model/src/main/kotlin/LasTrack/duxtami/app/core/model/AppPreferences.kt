@@ -122,6 +122,9 @@ data class AppPreferences(
     val lastMapPitch: Double = 0.0,
     val activeRouteId: String? = null,
     val routeSortOrder: RouteSortOrder = RouteSortOrder.NEWEST,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = "",
+    val lastAutoBackupAt: Long = 0L,
 ) {
     fun basemapFor(provider: MapProviderId): String =
         providerBasemaps[provider] ?: if (provider == mapProvider) basemapId else DEFAULT_BASEMAP_ID

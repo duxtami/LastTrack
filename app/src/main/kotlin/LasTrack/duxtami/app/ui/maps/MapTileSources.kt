@@ -266,7 +266,8 @@ object MapTileSources {
                 "osm_topo" -> OsmTopo
                 "osm_cyclosm" -> OsmCyclo
                 "osm_hot" -> OsmHot
-                "osm_satellite", "osm_satellite_hybrid" -> ArcGisWorldImagery
+                "osm_satellite", "osm_satellite_hybrid" ->
+                    if (zoom < IndependentSatelliteSources.DETAIL_ZOOM) OsmSatellite else OsmStandard
                 else -> OsmStandard
             }
             MapProviderId.MAPBOX -> OsmStandard
@@ -288,7 +289,16 @@ object MapTileSources {
                 else -> emptyList()
             }
             MapProviderId.OPEN_STREET_MAP -> when (basemapId) {
-                "osm_satellite_hybrid" -> listOf(ArcGisBoundariesAndPlaces, ArcGisTransportation)
+                "osm_satellite", "osm_satellite_hybrid" -> {
+                    val layers = IndependentSatelliteSources.satelliteLayers(
+                        hybrid = basemapId == "osm_satellite_hybrid",
+                        zoom = zoom,
+                    )
+                    buildList {
+                        if ("aerial" in layers) add(OpenAerial)
+                        if ("labels" in layers) add(OsmSatelliteLabels)
+                    }
+                }
                 else -> emptyList()
             }
             else -> emptyList()

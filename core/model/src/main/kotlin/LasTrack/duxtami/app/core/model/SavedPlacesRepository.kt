@@ -10,5 +10,6 @@ interface SavedPlacesRepository {
     suspend fun markParking(place: SavedPlace, fromMap: Boolean): SavedPlace
     suspend fun clearParking()
     suspend fun deletePlace(id: String)
+    suspend fun clearCustomLabel(label: String)
     suspend fun saveImage(sourceUri: String): String?
 }

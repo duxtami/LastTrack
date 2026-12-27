@@ -3,7 +3,11 @@
 package LasTrack.duxtami.app.ui.settings.backup
 
 import LasTrack.duxtami.app.R
+import LasTrack.duxtami.app.core.model.AppPreferences
+import LasTrack.duxtami.app.core.model.PreferencesRepository
 import LasTrack.duxtami.app.theme.GroupedItemShapes
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,8 +33,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -37,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -55,33 +64,49 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun BackupRestoreScreen(
     backupManager: BackupManager,
+    preferencesRepository: PreferencesRepository,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var autoBackupEnabled by remember { mutableStateOf(false) }
-    var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+    val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
+    var isBusy by remember { mutableStateOf(false) }
+    var pendingArchive by remember { mutableStateOf<BackupArchiveResult?>(null) }
 
     val saveFileLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        if (uri != null && pendingBackupJson != null) {
+        val archive = pendingArchive
+        pendingArchive = null
+        if (uri != null && archive != null) {
             scope.launch {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(pendingBackupJson!!.toByteArray())
-                    }
-                    Toast.makeText(context, "Backup saved successfully!", Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(context, "Failed to save backup file", Toast.LENGTH_LONG).show()
+                isBusy = true
+                val ok = backupManager.writeArchiveToUri(archive, uri)
+                runCatching { archive.file.delete() }
+                isBusy = false
+                if (ok) {
+                    Toast.makeText(
+                        context,
+                        "Saved ZIP backup (${archive.routesCount} routes, ${archive.placesCount} places, ${archive.imagesCount} images)",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    Toast.makeText(context, "Failed to write backup file", Toast.LENGTH_LONG).show()
                 }
-                pendingBackupJson = null
             }
+        } else if (archive != null) {
+            runCatching { archive.file.delete() }
         }
     }
 
@@ -90,9 +115,36 @@ fun BackupRestoreScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = backupManager.restoreFromJsonUri(uri)
+                isBusy = true
+                val res = backupManager.restoreFromUri(uri)
+                isBusy = false
                 Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            scope.launch {
+                preferencesRepository.update { it.copy(autoBackupTreeUri = treeUri.toString()) }
+                Toast.makeText(context, "Auto-backup folder saved", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val lastBackupLabel = remember(prefs.lastAutoBackupAt) {
+        if (prefs.lastAutoBackupAt <= 0L) {
+            "Not run yet"
+        } else {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(prefs.lastAutoBackupAt))
         }
     }
 
@@ -104,7 +156,7 @@ fun BackupRestoreScreen(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Backup & Restore") },
-                subtitle = { Text("Keep your places and tracks safe on this device") },
+                subtitle = { Text("Full ZIP backups with routes, places, photos & settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
@@ -125,6 +177,7 @@ fun BackupRestoreScreen(
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -133,32 +186,81 @@ fun BackupRestoreScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Automatic Backup", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Remember backup reminder preferences",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Automatic Daily Backup", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Runs daily via WorkManager (keeps latest 3 local ZIPs). Last: $lastBackupLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = prefs.autoBackupEnabled,
+                                onCheckedChange = { enabled ->
+                                    AutoBackupWorker.setScheduled(context, enabled)
+                                    scope.launch {
+                                        preferencesRepository.update { it.copy(autoBackupEnabled = enabled) }
+                                    }
+                                },
+                                thumbContent = {
+                                    Icon(
+                                        imageVector = if (prefs.autoBackupEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    )
+                                },
                             )
                         }
-                        Switch(
-                            checked = autoBackupEnabled,
-                            onCheckedChange = { autoBackupEnabled = it },
-                            thumbContent = {
-                                Icon(
-                                    imageVector = if (autoBackupEnabled) Icons.Filled.Check else Icons.Filled.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                                )
+
+                        OutlinedButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text(
+                                if (prefs.autoBackupTreeUri.isBlank()) {
+                                    "Choose Auto-Backup Folder (optional)"
+                                } else {
+                                    "Change Auto-Backup Folder"
+                                },
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                scope.launch {
+                                    isBusy = true
+                                    val ok = backupManager.runAutoBackup()
+                                    isBusy = false
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Automatic backup completed" else "Automatic backup failed",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             },
-                        )
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Back Up Now")
+                        }
                     }
                 }
 
@@ -174,9 +276,9 @@ fun BackupRestoreScreen(
                                 .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Text("Local Device Backup", style = MaterialTheme.typography.titleMedium)
+                            Text("Portable ZIP Backup", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Export all saved places and route metadata to a portable JSON file, or restore from a previous backup.",
+                                "Exports every route (original file + coordinates + reversed edits), saved places, photos, and non-secret settings to a single .zip archive. API keys are never exported.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -184,33 +286,66 @@ fun BackupRestoreScreen(
                             Button(
                                 onClick = {
                                     scope.launch {
-                                        val backup = backupManager.createBackupJson()
-                                        pendingBackupJson = backup.jsonString
-                                        saveFileLauncher.launch(backup.fileName)
+                                        isBusy = true
+                                        runCatching { backupManager.createBackupArchive() }
+                                            .onSuccess { archive ->
+                                                pendingArchive = archive
+                                                saveFileLauncher.launch(archive.fileName)
+                                            }
+                                            .onFailure {
+                                                Toast.makeText(context, "Failed to create backup archive", Toast.LENGTH_LONG).show()
+                                            }
+                                        isBusy = false
                                     }
                                 },
+                                enabled = !isBusy,
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(50.dp),
                             ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                if (isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
                                 Spacer(Modifier.size(8.dp))
-                                Text("Backup to Device")
+                                Text(if (isBusy) "Working…" else "Export Full Backup (.zip)")
                             }
 
-                            FilledTonalButton(
+                            OutlinedButton(
                                 onClick = {
-                                    openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                                    scope.launch {
+                                        isBusy = true
+                                        runCatching {
+                                            val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+                                            val archive = backupManager.createBackupArchive(shareDir)
+                                            val contentUri = FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                archive.file,
+                                            )
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/zip"
+                                                putExtra(Intent.EXTRA_STREAM, contentUri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(send, "Share LastTrack Backup"))
+                                        }.onFailure {
+                                            Toast.makeText(context, "Could not share backup archive", Toast.LENGTH_LONG).show()
+                                        }
+                                        isBusy = false
+                                    }
                                 },
+                                enabled = !isBusy,
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp),
+                                    .height(48.dp),
                             ) {
-                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(8.dp))
-                                Text("Restore from File")
+                                Text("Share Backup (.zip)")
                             }
                         }
                     }
@@ -226,28 +361,25 @@ fun BackupRestoreScreen(
                                 .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text("Cloud Sync", style = MaterialTheme.typography.titleMedium)
+                            Text("Restore Backup", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Save backup JSON directly to Google Drive via your Android storage picker.",
+                                "Supports full LastTrack .zip backups (v2) and legacy .json place backups (v1).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FilledTonalButton(
                                 onClick = {
-                                    scope.launch {
-                                        val backup = backupManager.createBackupJson()
-                                        pendingBackupJson = backup.jsonString
-                                        saveFileLauncher.launch(backup.fileName)
-                                    }
+                                    openFileLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
                                 },
+                                enabled = !isBusy,
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp),
+                                    .height(50.dp),
                             ) {
-                                Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(8.dp))
-                                Text("Save via Drive / Files")
+                                Text("Restore from File (.zip / .json)")
                             }
                         }
                     }

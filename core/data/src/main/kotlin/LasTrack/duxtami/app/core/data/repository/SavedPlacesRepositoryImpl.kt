@@ -58,35 +58,72 @@ class SavedPlacesRepositoryImpl @Inject constructor(
 
     override suspend fun deletePlace(id: String) = withContext(io) {
         val existing = dao.get(id)
-        if (existing?.imagePath != null) {
+        val deleted = dao.delete(id)
+        if (deleted > 0 && existing?.imagePath != null) {
             runCatching { File(existing.imagePath).delete() }
         }
-        dao.delete(id)
+        Unit
+    }
+
+    override suspend fun clearCustomLabel(label: String) = withContext(io) {
+        val trimmed = label.trim()
+        if (trimmed.isNotEmpty()) {
+            dao.clearCustomLabel(trimmed)
+        }
         Unit
     }
 
     override suspend fun saveImage(sourceUri: String): String? = withContext(io) {
+        var destFile: File? = null
         try {
             val uri = Uri.parse(sourceUri)
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()
+            val ext = when {
+                mime == "image/png" -> "png"
+                mime == "image/webp" -> "webp"
+                mime == "image/heic" || mime == "image/heif" -> "heic"
+                mime == "image/gif" -> "gif"
+                else -> "jpg"
+            }
+            val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
             val dir = File(context.filesDir, "place_images").also { it.mkdirs() }
-            val destFile = File(dir, "img_${UUID.randomUUID()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+            val outFile = File(dir, "img_${UUID.randomUUID()}.$ext")
+            destFile = outFile
+            val maxBytes = 25L * 1024L * 1024L
+            var copied = 0L
+            input.use { src ->
+                FileOutputStream(outFile).use { dst ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        copied += read
+                        if (copied > maxBytes) {
+                            throw IllegalStateException("Image exceeds 25 MB limit")
+                        }
+                        dst.write(buffer, 0, read)
+                    }
                 }
             }
-            destFile.absolutePath
+            if (copied <= 0L) {
+                runCatching { outFile.delete() }
+                null
+            } else {
+                outFile.absolutePath
+            }
         } catch (_: Exception) {
+            destFile?.let { runCatching { it.delete() } }
             null
         }
     }
 
     private fun SavedPlaceEntity.toDomain(): SavedPlace {
         val (parsedCat, parsedCustom) = when {
-            category.startsWith("CUSTOM:") -> PlaceCategory.CUSTOM to category.removePrefix("CUSTOM:")
+            !customLabel.isNullOrBlank() -> PlaceCategory.fromString(category) to customLabel.trim()
+            category.startsWith("CUSTOM:") -> PlaceCategory.CUSTOM to category.removePrefix("CUSTOM:").trim().ifEmpty { null }
             PlaceCategory.entries.any { it.name.equals(category, ignoreCase = true) } ->
                 PlaceCategory.fromString(category) to null
-            category.isNotBlank() -> PlaceCategory.CUSTOM to category
+            category.isNotBlank() -> PlaceCategory.CUSTOM to category.trim()
             else -> PlaceCategory.CUSTOM to null
         }
         return SavedPlace(
@@ -107,26 +144,20 @@ class SavedPlacesRepositoryImpl @Inject constructor(
         )
     }
 
-    private fun SavedPlace.toEntity(): SavedPlaceEntity {
-        val catString = if (!customLabel.isNullOrBlank()) {
-            "CUSTOM:$customLabel"
-        } else {
-            category.name
-        }
-        return SavedPlaceEntity(
-            id = id,
-            name = name,
-            latitude = latitude,
-            longitude = longitude,
-            category = catString,
-            description = description,
-            imagePath = imagePath,
-            isReminderActive = isReminderActive,
-            reminderNote = reminderNote,
-            createdAt = createdAt,
-            iconKey = iconKey,
-            showOnMap = showOnMap,
-            iconColor = iconColor,
-        )
-    }
+    private fun SavedPlace.toEntity(): SavedPlaceEntity = SavedPlaceEntity(
+        id = id,
+        name = name,
+        latitude = latitude,
+        longitude = longitude,
+        category = category.name,
+        description = description,
+        imagePath = imagePath,
+        isReminderActive = isReminderActive,
+        reminderNote = reminderNote,
+        createdAt = createdAt,
+        iconKey = iconKey,
+        showOnMap = showOnMap,
+        iconColor = iconColor,
+        customLabel = customLabel?.trim()?.ifEmpty { null },
+    )
 }

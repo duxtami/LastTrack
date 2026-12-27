@@ -40,6 +40,16 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+private val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE saved_places ADD COLUMN customLabel TEXT")
+        db.execSQL(
+            "UPDATE saved_places SET customLabel = substr(category, 8), category = 'CUSTOM' " +
+                "WHERE category LIKE 'CUSTOM:%'"
+        )
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class DataBindingsModule {
@@ -54,8 +64,8 @@ object DataProvidersModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): LastTrackDatabase =
         Room.databaseBuilder(context, LastTrackDatabase::class.java, "lasttrack.db")
-            .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
-            .fallbackToDestructiveMigration()
+            .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .fallbackToDestructiveMigrationFrom(1, 2)
             .build()
 
     @Provides

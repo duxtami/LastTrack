@@ -54,7 +54,7 @@
 
     <!-- Snackbar messages -->
     <string name="msg_renamed">Route renamed</string>
-    <string name="msg_reversed">Route direction flipped (B → A)</string>
+    <string name="msg_reversed">Route direction flipped (A ↔ B)</string>
     <string name="msg_deleted">Route deleted</string>
     <string name="msg_exported">File exported</string>
     <string name="msg_export_failed">Couldn\'t export the file</string>

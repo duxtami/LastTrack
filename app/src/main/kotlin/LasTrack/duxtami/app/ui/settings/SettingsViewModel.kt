@@ -29,12 +29,12 @@ data class SettingsUiState(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val preferences: PreferencesRepository,
+    val preferencesRepository: PreferencesRepository,
     registry: MapProviderRegistry,
     repository: RouteRepository,
     val backupManager: BackupManager,
 ) : ViewModel() {
-    val uiState: StateFlow<SettingsUiState> = combine(preferences.preferences, repository.observeRoutes()) { prefs, routes ->
+    val uiState: StateFlow<SettingsUiState> = combine(preferencesRepository.preferences, repository.observeRoutes()) { prefs, routes ->
         val allStyles = MapProviderId.entries.associateWith { registry.basemapsFor(it) }
         val selectedStyles = MapProviderId.entries.associateWith {
             registry.resolveBasemap(it, prefs.basemapFor(it))
@@ -52,6 +52,6 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun update(transform: (AppPreferences) -> AppPreferences) {
-        viewModelScope.launch { preferences.update(transform) }
+        viewModelScope.launch { preferencesRepository.update(transform) }
     }
 }

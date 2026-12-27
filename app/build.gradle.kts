@@ -125,6 +125,7 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation("com.mapbox.maps:android:11.8.0")
 
     debugImplementation(libs.androidx.compose.ui.tooling)

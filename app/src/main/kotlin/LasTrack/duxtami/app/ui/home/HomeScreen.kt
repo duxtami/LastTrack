@@ -2,19 +2,23 @@
 
 package LasTrack.duxtami.app.ui.home
 
-import LasTrack.duxtami.app.ui.common.LastTrackSegments
 import LasTrack.duxtami.app.R
-import LasTrack.duxtami.app.core.model.ListPreviewMode
 import LasTrack.duxtami.app.core.model.RouteSortOrder
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.theme.GroupedItemShapes
 import LasTrack.duxtami.app.ui.common.DeleteRouteDialog
 import LasTrack.duxtami.app.ui.common.EmptyState
 import LasTrack.duxtami.app.ui.common.Formatters
+import LasTrack.duxtami.app.ui.common.LastTrackSegments
+import LasTrack.duxtami.app.ui.common.RenameRouteDialog
 import LasTrack.duxtami.app.ui.common.RouteImageStore
 import LasTrack.duxtami.app.ui.common.RouteListItem
+import LasTrack.duxtami.app.ui.common.UiMessage
+import LasTrack.duxtami.app.ui.common.rememberRouteFileActions
+import LasTrack.duxtami.app.ui.common.text
 import LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -35,17 +39,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
@@ -64,7 +74,10 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -75,12 +88,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,27 +111,54 @@ fun HomeScreen(
     onOpenMapRecord: () -> Unit = {},
     onOpenRoute: (String) -> Unit,
     onOpenRoutes: () -> Unit = {},
-    onOpenSearch: () -> Unit,
+    onOpenSearch: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    initialSearch: Boolean = false,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isGlassNav = LocalIsGlassNavBar.current
+    val snackbar = remember { SnackbarHostState() }
+    val searchFocusRequester = remember { FocusRequester() }
 
     val routes by viewModel.filteredRoutes.collectAsStateWithLifecycle()
     val allRoutes by viewModel.allRoutes.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val visibleRouteIds by viewModel.visibleRouteIds.collectAsStateWithLifecycle()
     val prefs by viewModel.appPreferences.collectAsStateWithLifecycle()
     val geometries by viewModel.geometries.collectAsStateWithLifecycle()
     val imageRevision by RouteImageStore.revision.collectAsStateWithLifecycle()
 
+    var searchActive by rememberSaveable(initialSearch) { mutableStateOf(initialSearch) }
     var actionRoute by remember { mutableStateOf<RouteSummary?>(null) }
+    var renameRoute by remember { mutableStateOf<RouteSummary?>(null) }
     var deleteRoute by remember { mutableStateOf<RouteSummary?>(null) }
-    var showSortMenu by remember { mutableStateOf(false) }
-    var imagePickRouteId by remember { mutableStateOf<String?>(null) }
+    var showSortMenu by rememberSaveable { mutableStateOf(false) }
+    var imagePickRouteId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val fileActions = rememberRouteFileActions(
+        prepareShare = viewModel::prepareShare,
+        onExportToUri = viewModel::exportRoute,
+    )
+
+    val messageTexts = UiMessage.entries.associateWith { it.text() }
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.showSnackbar(messageTexts.getValue(it)) }
+    }
+
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = searchActive) {
+        viewModel.setSearchQuery("")
+        searchActive = false
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val routeId = imagePickRouteId
@@ -133,20 +177,48 @@ fun HomeScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = if (isGlassNav) Modifier.navigationBarsPadding().padding(bottom = 80.dp) else Modifier.navigationBarsPadding(),
+            )
+        },
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = stringResource(R.string.nav_home),
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    if (searchActive) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = viewModel::setSearchQuery,
+                            placeholder = { Text(stringResource(R.string.search_routes_hint)) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester),
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    viewModel.setSearchQuery("")
+                                    searchActive = false
+                                }) {
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                                }
+                            },
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.nav_home),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 },
                 actions = {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search_routes))
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.nav_settings))
+                    if (!searchActive) {
+                        IconButton(onClick = { searchActive = true }) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search_routes))
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.nav_settings))
+                        }
                     }
                 },
             )
@@ -182,7 +254,8 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -191,7 +264,6 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                // Text-only pill filter chips + Sort by chip (no leading icons!)
                 item {
                     Row(
                         modifier = Modifier
@@ -235,7 +307,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Active pinned-on-map summary pill
                 if (visibleRouteIds.isNotEmpty()) {
                     item {
                         Surface(
@@ -288,20 +359,31 @@ fun HomeScreen(
                     }
                     list.isEmpty() -> item {
                         EmptyState(
-                            icon = Icons.Filled.Route,
-                            title = if (allRoutes.isNullOrEmpty()) stringResource(R.string.empty_home_title) else "No matching routes",
-                            description = when (selectedFilter) {
-                                HomeRouteFilter.ALL -> stringResource(R.string.empty_home_message)
-                                HomeRouteFilter.RECORDED -> "Record a live GPS track on the Map tab and it will appear here."
-                                HomeRouteFilter.ON_MAP -> "Long-press any route to pin it on the map."
+                            icon = if (searchQuery.isNotBlank()) Icons.Filled.Search else Icons.Filled.Route,
+                            title = when {
+                                allRoutes.isNullOrEmpty() -> stringResource(R.string.empty_home_title)
+                                searchQuery.isNotBlank() -> stringResource(R.string.no_results_title)
+                                else -> "No matching routes"
+                            },
+                            description = when {
+                                searchQuery.isNotBlank() -> stringResource(R.string.no_results_message)
+                                selectedFilter == HomeRouteFilter.ALL -> stringResource(R.string.empty_home_message)
+                                selectedFilter == HomeRouteFilter.RECORDED -> "Record a live GPS track on the Map tab and it will appear here."
+                                selectedFilter == HomeRouteFilter.ON_MAP -> "Tap the menu on any route to pin it on the map."
                                 else -> "Try another filter chip or import a GPX, KML, or KMZ file."
                             },
-                            actionLabel = if (selectedFilter != HomeRouteFilter.RECORDED && selectedFilter != HomeRouteFilter.ON_MAP) {
-                                stringResource(R.string.import_route)
-                            } else null,
-                            onAction = if (selectedFilter != HomeRouteFilter.RECORDED && selectedFilter != HomeRouteFilter.ON_MAP) {
-                                onImportClick
-                            } else null,
+                            actionLabel = when {
+                                searchQuery.isNotBlank() -> "Clear search"
+                                selectedFilter == HomeRouteFilter.RECORDED -> "Open map"
+                                selectedFilter == HomeRouteFilter.ON_MAP -> null
+                                else -> stringResource(R.string.import_route)
+                            },
+                            onAction = when {
+                                searchQuery.isNotBlank() -> ({ viewModel.setSearchQuery("") })
+                                selectedFilter == HomeRouteFilter.RECORDED -> onOpenMapRecord
+                                selectedFilter == HomeRouteFilter.ON_MAP -> null
+                                else -> onImportClick
+                            },
                         )
                     }
                     else -> itemsIndexed(list, key = { _, it -> it.id }) { idx, route ->
@@ -326,20 +408,17 @@ fun HomeScreen(
                                 routeLineColor = prefs.routeLineColor,
                                 onClick = { onOpenRoute(route.id) },
                                 onLongClick = { actionRoute = route },
+                                trailing = {
+                                    IconButton(onClick = { actionRoute = route }) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = "Route options",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
                             )
                         }
-                    }
-                }
-
-                if (!routes.isNullOrEmpty()) {
-                    item {
-                        Spacer(Modifier.size(8.dp))
-                        Text(
-                            text = "Tip: Long-press any route to pin on map, add a custom image, or flip A ↔ B.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
                     }
                 }
             }
@@ -355,8 +434,10 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
+                    .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -371,7 +452,7 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Spacer(Modifier.size(6.dp))
+                Spacer(Modifier.size(4.dp))
 
                 Surface(
                     shape = GroupedItemShapes.Top,
@@ -382,7 +463,11 @@ fun HomeScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.toggleRouteOnMap(route.id) },
+                        .toggleable(
+                            value = isOnMap,
+                            role = Role.Switch,
+                            onValueChange = { viewModel.toggleRouteOnMap(route.id) },
+                        ),
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -400,9 +485,78 @@ fun HomeScreen(
                         trailingContent = {
                             Switch(
                                 checked = isOnMap,
-                                onCheckedChange = { viewModel.toggleRouteOnMap(route.id) },
+                                onCheckedChange = null,
                             )
                         },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val id = route.id
+                            actionRoute = null
+                            onOpenRoute(id)
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.FileOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text("Open details & directions") },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            renameRoute = route
+                            actionRoute = null
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(stringResource(R.string.action_rename)) },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            actionRoute = null
+                            fileActions.share(route)
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(stringResource(R.string.action_share)) },
+                    )
+                }
+
+                Surface(
+                    shape = GroupedItemShapes.Middle,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            actionRoute = null
+                            fileActions.export(route)
+                        },
+                ) {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(stringResource(R.string.action_export)) },
                     )
                 }
 
@@ -434,31 +588,12 @@ fun HomeScreen(
                             val id = route.id
                             actionRoute = null
                             viewModel.reverseRoute(id)
-                            Toast.makeText(context, "Route direction flipped (B → A)", Toast.LENGTH_SHORT).show()
                         },
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.SwapVert, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Flip Route Direction (A ↔ B)") },
-                    )
-                }
-
-                Surface(
-                    shape = GroupedItemShapes.Middle,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val id = route.id
-                            actionRoute = null
-                            onOpenRoute(id)
-                        },
-                ) {
-                    ListItem(
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Icon(Icons.Filled.FileOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                        headlineContent = { Text("Open details & directions") },
                     )
                 }
 
@@ -482,13 +617,26 @@ fun HomeScreen(
         }
     }
 
+    renameRoute?.let { route ->
+        RenameRouteDialog(
+            initialName = route.name,
+            onConfirm = { newName ->
+                viewModel.renameRoute(route.id, newName)
+                renameRoute = null
+            },
+            onDismiss = { renameRoute = null },
+        )
+    }
+
     deleteRoute?.let { route ->
         DeleteRouteDialog(
             routeName = route.name,
             onConfirm = {
-                RouteImageStore.deleteImage(context, route.id)
-                viewModel.deleteRoute(route.id)
+                val id = route.id
                 deleteRoute = null
+                viewModel.deleteRoute(id) {
+                    RouteImageStore.deleteImage(context, id)
+                }
             },
             onDismiss = { deleteRoute = null },
         )
