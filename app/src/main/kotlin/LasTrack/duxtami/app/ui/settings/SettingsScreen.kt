@@ -62,7 +62,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
@@ -108,6 +108,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,8 +158,8 @@ fun SettingsScreen(
     val prefs = state.preferences
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
-    var showBackupRestore by remember { mutableStateOf(false) }
-    var showLogs by remember { mutableStateOf(false) }
+    var showBackupRestore by rememberSaveable { mutableStateOf(false) }
+    var showLogs by rememberSaveable { mutableStateOf(false) }
     val hasRecentCrash = remember(showLogs) { AppLogger.hasRecentCrash(context) }
 
     val versionName = remember {
@@ -181,7 +182,7 @@ fun SettingsScreen(
         return
     }
 
-    var showMapboxSetup by remember { mutableStateOf(false) }
+    var showMapboxSetup by rememberSaveable { mutableStateOf(false) }
     if (showMapboxSetup) {
         MapboxSetupDialog(
             preferences = prefs,
@@ -189,7 +190,7 @@ fun SettingsScreen(
             onDismiss = { showMapboxSetup = false },
         )
     }
-    var showGooglePlacesSetup by remember { mutableStateOf(false) }
+    var showGooglePlacesSetup by rememberSaveable { mutableStateOf(false) }
     if (showGooglePlacesSetup) {
         LasTrack.duxtami.app.ui.maps.GooglePlacesSetupDialog(
             preferences = prefs,
@@ -226,8 +227,9 @@ fun SettingsScreen(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .padding(bottom = 48.dp),
+                    .padding(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (hasRecentCrash) {
@@ -247,7 +249,7 @@ fun SettingsScreen(
                                 Text("Recent crash detected", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
                                 Text("Tap to view, copy, or share diagnostic logs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
                             }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         }
                     }
                 }
@@ -339,7 +341,15 @@ fun SettingsScreen(
                                 IconBadge(Icons.Filled.Layers, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                                 Column {
                                     Text("Navigation tabs", style = MaterialTheme.typography.titleMedium)
-                                    Text("Floating liquid glass or standard bottom bar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            "Floating liquid glass or standard bottom bar"
+                                        } else {
+                                            "Translucent frosted bar (blur needs Android 12+) or standard"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             Row(
@@ -571,7 +581,7 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null)
                             }
                             val legend = RouteColorizer.legendFor(prefs.routeColorMode, prefs.routeLineColor)
                             Row(
@@ -740,7 +750,7 @@ fun SettingsScreen(
                                     Text("Export or restore saved places and tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                                 }
                             }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
 
@@ -798,7 +808,7 @@ fun SettingsScreen(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                             headlineContent = { Text(stringResource(R.string.about_privacy)) },
-                            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                         )
                     }
 
@@ -823,7 +833,7 @@ fun SettingsScreen(
                                     color = if (hasRecentCrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             },
-                            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                         )
                     }
 
@@ -836,7 +846,7 @@ fun SettingsScreen(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Filled.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                             headlineContent = { Text(stringResource(R.string.about_licenses)) },
-                            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                         )
                     }
                 }
@@ -1030,7 +1040,7 @@ private fun ExpressiveValueRow(
                     }
                 }
             },
-            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
         )
     }
 }

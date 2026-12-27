@@ -173,7 +173,10 @@ fun LastTrackGlassNavBar(
                 val tabWidth = if (items.isEmpty()) {
                     NavBarMaxTabWidth
                 } else {
-                    (maxWidth / items.size).coerceIn(NavBarMinTabWidth, NavBarMaxTabWidth)
+                    val availablePerTab = ((maxWidth - 10.dp) / items.size).coerceAtLeast(48.dp)
+                    availablePerTab.coerceAtMost(NavBarMaxTabWidth).let { capped ->
+                        if (availablePerTab >= NavBarMinTabWidth) capped.coerceAtLeast(NavBarMinTabWidth) else capped
+                    }
                 }
 
                 FloatingTabBar(
@@ -228,7 +231,7 @@ fun LastTrackGlassNavBar(
                                 )
                                 Icon(
                                     imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = item.label,
+                                    contentDescription = null,
                                     tint = itemColor,
                                     modifier = Modifier.size(22.dp)
                                 )

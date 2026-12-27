@@ -47,17 +47,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,7 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -86,6 +90,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -129,6 +134,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -359,7 +368,7 @@ fun SavedPlacesScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 6.dp,
-                        bottom = if (isGlassNav) 168.dp else 96.dp,
+                        bottom = (if (isGlassNav) 168.dp else 96.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     ),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -631,6 +640,12 @@ fun SavedPlacesScreen(
                     Toast.makeText(context, "No app available to share location", Toast.LENGTH_SHORT).show()
                 }
             },
+            onViewPhoto = livePlace.imagePath?.let { imgPath ->
+                {
+                    actionPlace = null
+                    viewingPhoto = imgPath to livePlace.name
+                }
+            },
         )
     }
 
@@ -788,7 +803,7 @@ fun SavedPlaceRow(
 
         IconButton(
             onClick = onOpenActions,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 Icons.Filled.MoreVert,
@@ -934,7 +949,12 @@ private fun ManageChipsBottomSheet(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onToggleCategory(cat) },
+                            .clip(GroupedItemShapes.forIndex(idx, PlaceCategory.entries.size))
+                            .toggleable(
+                                value = visible,
+                                role = Role.Switch,
+                                onValueChange = { onToggleCategory(cat) },
+                            ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -944,7 +964,7 @@ private fun ManageChipsBottomSheet(
                             Text(cat.displayName, style = MaterialTheme.typography.bodyMedium)
                             Switch(
                                 checked = visible,
-                                onCheckedChange = { onToggleCategory(cat) },
+                                onCheckedChange = null,
                                 thumbContent = {
                                     Icon(
                                         if (visible) Icons.Filled.Check else Icons.Filled.Close,
@@ -972,6 +992,7 @@ fun PlaceActionBottomSheet(
     onDelete: () -> Unit,
     onCopyCoordinates: () -> Unit,
     onShare: () -> Unit,
+    onViewPhoto: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -980,8 +1001,10 @@ fun PlaceActionBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
@@ -1028,7 +1051,12 @@ fun PlaceActionBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggleShowOnMap(!place.showOnMap) },
+                    .clip(GroupedItemShapes.Single)
+                    .toggleable(
+                        value = place.showOnMap,
+                        role = Role.Switch,
+                        onValueChange = onToggleShowOnMap,
+                    ),
             ) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -1046,7 +1074,7 @@ fun PlaceActionBottomSheet(
                     trailingContent = {
                         Switch(
                             checked = place.showOnMap,
-                            onCheckedChange = onToggleShowOnMap,
+                            onCheckedChange = null,
                             thumbContent = {
                                 Icon(
                                     if (place.showOnMap) Icons.Filled.Check else Icons.Filled.Close,
@@ -1069,8 +1097,22 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text("Open on Map", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                     )
+                }
+                if (onViewPhoto != null) {
+                    Surface(
+                        shape = GroupedItemShapes.Middle,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth().clickable { onViewPhoto() },
+                    ) {
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = { Icon(Icons.Filled.Photo, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                            headlineContent = { Text("View Photo", fontWeight = FontWeight.SemiBold) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
+                        )
+                    }
                 }
                 Surface(
                     shape = GroupedItemShapes.Middle,
@@ -1081,7 +1123,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text("Edit Place", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1093,7 +1135,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Navigate in Google Maps", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1105,7 +1147,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         headlineContent = { Text("Copy Coordinates", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1117,7 +1159,7 @@ fun PlaceActionBottomSheet(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                         headlineContent = { Text("Share Location", fontWeight = FontWeight.SemiBold) },
-                        trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = null) },
                     )
                 }
                 Surface(
@@ -1142,8 +1184,14 @@ fun PhotoViewerDialog(
     title: String,
     onDismiss: () -> Unit,
 ) {
+    var isLoading by remember(imagePath) { mutableStateOf(true) }
     val bitmap by produceState<Bitmap?>(initialValue = null, imagePath) {
-        value = decodeSampledBitmap(imagePath, reqSizePx = 1280)
+        isLoading = true
+        try {
+            value = decodeSampledBitmap(imagePath, reqSizePx = 1280)
+        } finally {
+            isLoading = false
+        }
     }
 
     Dialog(
@@ -1153,14 +1201,16 @@ fun PhotoViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f)),
+                .background(Color.Black.copy(alpha = 0.94f))
+                .statusBarsPadding()
+                .navigationBarsPadding(),
             contentAlignment = Alignment.Center,
         ) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 40.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1179,15 +1229,40 @@ fun PhotoViewerDialog(
             }
 
             val bmp = bitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = title,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 80.dp),
-                )
+            when {
+                bmp != null -> {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 64.dp),
+                    )
+                }
+                isLoading -> {
+                    CircularProgressIndicator(color = Color.White)
+                }
+                else -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Photo,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Text(
+                            "Photo unavailable or file was moved",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1566,18 +1641,35 @@ fun PlaceFormBottomSheet(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    val colors = listOf<Int?>(null, 0xFF1565C0.toInt(), 0xFFD81B60.toInt(), 0xFF7E57C2.toInt(), 0xFF00897B.toInt(), 0xFFEF6C00.toInt(), 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFFFFC107.toInt())
-                                    colors.forEach { colorValue ->
+                                    val colorOptions = listOf<Pair<Int?, String>>(
+                                        null to "Auto color",
+                                        0xFF1565C0.toInt() to "Blue",
+                                        0xFFD81B60.toInt() to "Pink",
+                                        0xFF7E57C2.toInt() to "Purple",
+                                        0xFF00897B.toInt() to "Teal",
+                                        0xFFEF6C00.toInt() to "Orange",
+                                        0xFFE53935.toInt() to "Red",
+                                        0xFF43A047.toInt() to "Green",
+                                        0xFFFFC107.toInt() to "Amber",
+                                    )
+                                    colorOptions.forEach { (colorValue, label) ->
+                                        val isSelected = selectedIconColor == colorValue
+                                        val checkTint = if (colorValue == 0xFFFFC107.toInt()) Color.Black else Color.White
                                         Surface(
                                             onClick = { selectedIconColor = colorValue },
                                             shape = CircleShape,
                                             color = colorValue?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            border = if (selectedIconColor == colorValue) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
-                                            modifier = Modifier.size(40.dp),
+                                            border = if (isSelected) BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .semantics {
+                                                    contentDescription = label
+                                                    selected = isSelected
+                                                },
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 if (colorValue == null) Text("Auto", style = MaterialTheme.typography.labelSmall)
-                                                else if (selectedIconColor == colorValue) Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                                                else if (isSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = checkTint)
                                             }
                                         }
                                     }

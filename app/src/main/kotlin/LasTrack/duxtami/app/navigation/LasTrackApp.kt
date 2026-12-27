@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -115,8 +116,9 @@ object Routes {
     const val SETTINGS = "settings"
     const val DETAILS_PATTERN = "details/{routeId}"
 
-    fun details(id: String) = "details/$id"
-    fun mapsFor(id: String, startNavigation: Boolean = false) = "maps?routeId=$id&navigate=$startNavigation"
+    fun details(id: String) = "details/${java.net.URLEncoder.encode(id, "UTF-8")}"
+    fun mapsFor(id: String, startNavigation: Boolean = false) =
+        "maps?routeId=${java.net.URLEncoder.encode(id, "UTF-8")}&navigate=$startNavigation"
     fun routesSearch() = "routes?search=true"
 }
 
@@ -152,9 +154,9 @@ private fun NavHostController.navigateTopLevel(target: String) {
     AppLogger.i("Nav", "Tab switch -> $target (from ${currentRoute ?: "none"})")
     runCatching {
         navigate(target) {
-            popUpTo(graph.findStartDestination().id) { saveState = false }
+            popUpTo(graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = false
+            restoreState = true
         }
     }.onFailure { err ->
         AppLogger.e("Nav", "Failed navigating to $target", err)
@@ -306,6 +308,7 @@ fun LasTrackApp(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
+                            .imePadding()
                             .padding(
                                 start = 16.dp,
                                 end = 16.dp,
@@ -507,9 +510,7 @@ private fun AppNavHost(
             val lon = entry.arguments?.getString("lon")?.toDoubleOrNull()
             val routeId = entry.arguments?.getString("routeId")
             val startNav = entry.arguments?.getBoolean("navigate") ?: false
-            val title = entry.arguments?.getString("title")?.let {
-                runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
-            }
+            val title = entry.arguments?.getString("title")
             MapsScreen(
                 targetLat = lat,
                 targetLon = lon,
@@ -525,10 +526,10 @@ private fun AppNavHost(
                     AppLogger.i("Nav", "SavedPlace -> maps ($name)")
                     navController.navigate("maps?lat=$lat&lon=$lon&title=$encodedTitle") {
                         popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = false
+                            saveState = true
                         }
                         launchSingleTop = true
-                        restoreState = false
+                        restoreState = true
                     }
                 },
                 sharedPlaceInput = sharedPlaceInput,

@@ -11,16 +11,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,9 +45,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,18 +58,38 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LogsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var logsText by remember { mutableStateOf(AppLogger.readLogs(context)) }
-    var hasCrash by remember { mutableStateOf(AppLogger.hasRecentCrash(context)) }
+    val scope = rememberCoroutineScope()
+    var logsText by remember { mutableStateOf("") }
+    var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var hasCrash by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     val refresh: () -> Unit = {
-        logsText = AppLogger.readLogs(context)
-        hasCrash = AppLogger.hasRecentCrash(context)
+        scope.launch {
+            isLoading = true
+            val (text, crash) = withContext(Dispatchers.IO) {
+                AppLogger.readLogs(context) to AppLogger.hasRecentCrash(context)
+            }
+            val lines = withContext(Dispatchers.Default) {
+                if (text.isBlank()) emptyList() else text.lines()
+            }
+            logsText = text
+            logLines = lines
+            hasCrash = crash
+            isLoading = false
+        }
     }
+
+    LaunchedEffect(Unit) { refresh() }
 
     val copyLogs: () -> Unit = {
         val text = logsText.ifBlank { "No logs recorded yet." }
@@ -100,7 +127,7 @@ fun LogsScreen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = refresh) {
+                    IconButton(onClick = refresh, enabled = !isLoading) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh logs")
                     }
                     IconButton(onClick = copyLogs, enabled = logsText.isNotBlank()) {
@@ -120,8 +147,9 @@ fun LogsScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (hasCrash) {
@@ -151,8 +179,17 @@ fun LogsScreen(onBack: () -> Unit) {
                 }
             }
 
-            if (logsText.isBlank()) {
-                Surface(
+            when {
+                isLoading -> Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                logLines.isEmpty() -> Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxSize(),
@@ -181,27 +218,38 @@ fun LogsScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-            } else {
-                Surface(
+                else -> Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    val hScroll = rememberScrollState()
                     SelectionContainer {
-                        Text(
-                            text = logsText,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(14.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
-                                .padding(14.dp),
-                        )
+                                .horizontalScroll(hScroll),
+                        ) {
+                            itemsIndexed(logLines, key = { index, _ -> index }) { _, line ->
+                                val lineColor = when {
+                                    "FATAL CRASH" in line || " E/" in line -> MaterialTheme.colorScheme.error
+                                    " W/" in line -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = lineColor,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -217,8 +265,10 @@ fun LogsScreen(onBack: () -> Unit) {
                 TextButton(
                     onClick = {
                         confirmClear = false
-                        AppLogger.clearLogs(context)
-                        refresh()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { AppLogger.clearLogs(context) }
+                            refresh()
+                        }
                     },
                 ) {
                     Text("Clear")

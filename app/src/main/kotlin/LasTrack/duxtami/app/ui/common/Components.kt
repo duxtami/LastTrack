@@ -297,7 +297,7 @@ fun <T> ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            Column(modifier = androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                 options.forEach { (value, label) ->
                     Row(
                         Modifier

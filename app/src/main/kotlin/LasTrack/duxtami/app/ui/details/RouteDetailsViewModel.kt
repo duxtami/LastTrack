@@ -68,7 +68,11 @@ class RouteDetailsViewModel @Inject constructor(
         viewModelScope.launch {
             val geom = runCatching { repository.getRoutePoints(routeId) }.getOrNull()
             _geometry.value = geom
-            _directionsPlan.value = geom?.let { RouteDirectionsEngine.buildPlan(it) }
+            _directionsPlan.value = geom?.let {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    RouteDirectionsEngine.buildPlan(it)
+                }
+            }
         }
     }
 

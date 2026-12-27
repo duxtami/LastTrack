@@ -35,9 +35,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -161,7 +169,7 @@ fun RouteDetailsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(loaded?.route?.name ?: "", maxLines = 1) },
+                title = { Text(loaded?.route?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
@@ -179,7 +187,7 @@ fun RouteDetailsScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.navigationBarsPadding()) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             when (val s = state) {
@@ -220,42 +228,46 @@ fun RouteDetailsScreen(
             onDismissRequest = { showStepsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
+            val activePlan = directionsPlan ?: return@ModalBottomSheet
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(bottom = 16.dp),
             ) {
-                val activePlan = directionsPlan ?: return@Column
                 Text("Route Turn-by-Turn Steps", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
                     "Generated 100% from your exact route line (${activePlan.steps.size} steps)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
                 )
-                activePlan.steps.forEachIndexed { idx, step ->
-                    Surface(
-                        shape = GroupedItemShapes.forIndex(idx, activePlan.steps.size),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    itemsIndexed(activePlan.steps) { idx, step ->
+                        Surface(
+                            shape = GroupedItemShapes.forIndex(idx, activePlan.steps.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(maneuverIcon(step.maneuver), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(step.instruction, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "At ${Formatters.distance(step.distanceFromStartMeters)}" +
-                                        if (step.distanceToNextMeters > 0) " · for ${Formatters.distance(step.distanceToNextMeters)}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(maneuverIcon(step.maneuver), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(step.instruction, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "At ${Formatters.distance(step.distanceFromStartMeters)}" +
+                                            if (step.distanceToNextMeters > 0) " · for ${Formatters.distance(step.distanceToNextMeters)}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -344,7 +356,8 @@ private fun DetailsContent(
             .widthIn(max = 720.dp)
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Hero Route Mini-Map Preview Card
@@ -358,9 +371,22 @@ private fun DetailsContent(
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(route.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2)
             Text(
-                stringResource(R.string.imported_on, Formatters.dateTime(route.importedAt)),
+                route.name,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                buildString {
+                    append(stringResource(R.string.imported_on, Formatters.dateTime(route.importedAt)))
+                    if (stats.segmentCount > 1) {
+                        append(" · ")
+                        append(Formatters.count(stats.segmentCount))
+                        append(" segments")
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -424,6 +450,12 @@ private fun DetailsContent(
             }
         }
 
+        ElevationProfileCard(
+            geometry = geometry,
+            gainMeters = stats.elevationGainMeters,
+            lossMeters = stats.elevationLossMeters,
+        )
+
         metrics.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEach { MetricCard(it, Modifier.weight(1f)) }
@@ -448,21 +480,27 @@ private fun DetailsContent(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Custom Route Thumbnail", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 if (customImagePath != null) {
+                    AsyncLocalThumbnail(
+                        imagePath = customImagePath,
+                        contentDescription = route.name,
+                        reqSizePx = 720,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(14.dp)),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AsyncLocalThumbnail(
-                            imagePath = customImagePath,
-                            contentDescription = route.name,
-                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = onPickCustomImage) { Text("Change") }
-                            IconButton(onClick = onRemoveCustomImage) {
-                                Icon(Icons.Filled.Close, contentDescription = "Remove image")
-                            }
+                        FilledTonalButton(onClick = onPickCustomImage, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Change Image")
+                        }
+                        IconButton(onClick = onRemoveCustomImage) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove image")
                         }
                     }
                 } else {
@@ -476,10 +514,16 @@ private fun DetailsContent(
         }
 
         Surface(
-            onClick = onToggleShowOnMap,
             shape = MaterialTheme.shapes.large,
             color = if (isShownOnMap) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .toggleable(
+                    value = isShownOnMap,
+                    role = Role.Switch,
+                    onValueChange = { onToggleShowOnMap() },
+                ),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -505,7 +549,7 @@ private fun DetailsContent(
                         )
                     }
                 }
-                Switch(checked = isShownOnMap, onCheckedChange = { onToggleShowOnMap() })
+                Switch(checked = isShownOnMap, onCheckedChange = null)
             }
         }
 
@@ -544,7 +588,6 @@ private fun DetailsContent(
             Spacer(Modifier.size(8.dp))
             Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
         }
-        Spacer(Modifier.size(12.dp))
     }
 }
 

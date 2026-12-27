@@ -103,6 +103,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -1379,6 +1382,10 @@ private fun SharedTransitionScope.ExpandedTabs(
                         .fillMaxHeight()
                         .skipToLookaheadSize()
                         .clip(shapes.tabShape)
+                        .semantics {
+                            role = androidx.compose.ui.semantics.Role.Tab
+                            selected = index == currentIndex
+                        }
                         .tapClickable(
                             indication = tab.indication?.invoke(),
                             onClick = tab.onClick

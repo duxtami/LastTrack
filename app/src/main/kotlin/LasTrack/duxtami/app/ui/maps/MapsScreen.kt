@@ -118,12 +118,12 @@ import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.automirrored.filled.StarHalf
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -173,6 +173,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -984,68 +986,55 @@ fun MapsScreen(
                         }
                     }
                 }
-            }
-
-            state.parkedBike?.let { bike ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(
-                            top = when {
-                                state.isNavigating -> 182.dp
-                                state.route != null && state.preferences.routeColorMode != RouteColorMode.SOLID -> 150.dp
-                                state.route != null -> 130.dp
-                                else -> 66.dp
-                            },
-                            start = 16.dp,
-                            end = 16.dp,
-                        )
-                        .fillMaxWidth()
-                        .widthIn(max = 500.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                state.parkedBike?.let { bike ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 500.dp),
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.DirectionsBike, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.DirectionsBike, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column {
+                                    Text(bike.note, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val distText = state.currentLocation?.let { cur ->
+                                        val d = GeoMath.haversineMeters(cur.latitude, cur.longitude, bike.latitude, bike.longitude)
+                                        "${Formatters.distance(d)} away"
+                                    } ?: "Location marked"
+                                    Text(distText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            Column {
-                                Text(bike.note, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val distText = state.currentLocation?.let { cur ->
-                                    val d = GeoMath.haversineMeters(cur.latitude, cur.longitude, bike.latitude, bike.longitude)
-                                    "${Formatters.distance(d)} away"
-                                } ?: "Location marked"
-                                Text(distText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(
-                                onClick = {
-                                    GoogleMapsLauncher.openCoordinates(context, bike.latitude, bike.longitude, bike.note)
-                                },
-                            ) {
-                                Icon(Icons.Filled.Navigation, contentDescription = "Navigate to Bike", tint = MaterialTheme.colorScheme.primary)
-                            }
-                            IconButton(onClick = viewModel::clearParkedBike) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear")
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = {
+                                        GoogleMapsLauncher.openCoordinates(context, bike.latitude, bike.longitude, bike.note)
+                                    },
+                                ) {
+                                    Icon(Icons.Filled.Navigation, contentDescription = "Navigate to Bike", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(onClick = viewModel::clearParkedBike) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                                }
                             }
                         }
                     }
@@ -1067,6 +1056,7 @@ fun MapsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val is3dActive = state.preferences.map3d && state.selected == MapProviderId.MAPBOX
                 SmallFloatingActionButton(
                     onClick = {
                         if (state.selected == MapProviderId.MAPBOX) viewModel.toggle3d()
@@ -1075,9 +1065,12 @@ fun MapsScreen(
                             if (!state.preferences.map3d) viewModel.toggle3d()
                         } else showMapboxSetup = true
                     },
-                    containerColor = if (state.preferences.map3d && state.selected == MapProviderId.MAPBOX) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    containerColor = if (is3dActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (is3dActive) "Switch to 2D map" else "Toggle 3D map (Mapbox)"
+                    },
                 ) {
-                    Text(if (state.preferences.map3d && state.selected == MapProviderId.MAPBOX) "2D" else "3D", fontWeight = FontWeight.Bold)
+                    Text(if (is3dActive) "2D" else "3D", fontWeight = FontWeight.Bold)
                 }
                 val mapOrientation = activeMapView?.let { runCatching { it.mapOrientation }.getOrDefault(0.0f) } ?: 0.0f
                 if (mapOrientation != 0.0f) {
@@ -1161,18 +1154,22 @@ fun MapsScreen(
                 LaunchedEffect(place.latitude, place.longitude, place.title, place.isLoading, placesApiKey) {
                     if (!place.isLoading) {
                         isFetchingRich = true
-                        val info = PlaceMediaFetcher.fetchRichInfo(
-                            title = place.title,
-                            latitude = place.latitude,
-                            longitude = place.longitude,
-                            googlePlacesApiKey = placesApiKey,
-                        )
-                        richInfo = info
-                        isFetchingRich = false
-                        info.photoUrls.take(6).forEach { url ->
-                            PlaceMediaFetcher.loadBitmap(url)?.let { bmp ->
-                                loadedPhotos[url] = bmp
+                        try {
+                            val info = PlaceMediaFetcher.fetchRichInfo(
+                                title = place.title,
+                                latitude = place.latitude,
+                                longitude = place.longitude,
+                                googlePlacesApiKey = placesApiKey,
+                            )
+                            richInfo = info
+                            isFetchingRich = false
+                            info.photoUrls.take(6).forEach { url ->
+                                PlaceMediaFetcher.loadBitmap(url)?.let { bmp ->
+                                    loadedPhotos[url] = bmp
+                                }
                             }
+                        } finally {
+                            isFetchingRich = false
                         }
                     }
                 }
@@ -1283,12 +1280,20 @@ fun MapsScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                                                val filled = ratingVal.toInt().coerceIn(0, 5)
+                                                val rounded = (kotlin.math.round(ratingVal * 2.0) / 2.0).coerceIn(0.0, 5.0)
+                                                val fullStars = rounded.toInt()
+                                                val hasHalfStar = (rounded - fullStars) >= 0.5
                                                 repeat(5) { idx ->
+                                                    val isFilled = idx < fullStars
+                                                    val isHalf = idx == fullStars && hasHalfStar
                                                     Icon(
-                                                        imageVector = if (idx < filled) Icons.Filled.Star else Icons.Filled.StarOutline,
+                                                        imageVector = when {
+                                                            isFilled -> Icons.Filled.Star
+                                                            isHalf -> Icons.AutoMirrored.Filled.StarHalf
+                                                            else -> Icons.Filled.StarOutline
+                                                        },
                                                         contentDescription = null,
-                                                        tint = if (idx < filled) Color(0xFFFBBC04) else MaterialTheme.colorScheme.outlineVariant,
+                                                        tint = if (isFilled || isHalf) Color(0xFFFBBC04) else MaterialTheme.colorScheme.outlineVariant,
                                                         modifier = Modifier.size(15.dp),
                                                     )
                                                 }
@@ -1580,13 +1585,24 @@ fun MapsScreen(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    val todayName = remember {
+                                        java.util.Calendar.getInstance().getDisplayName(
+                                            java.util.Calendar.DAY_OF_WEEK,
+                                            java.util.Calendar.LONG,
+                                            Locale.ENGLISH,
+                                        ).orEmpty()
+                                    }
+                                    val todayLine = remember(weekdayHours, todayName) {
+                                        weekdayHours.firstOrNull { todayName.isNotEmpty() && it.startsWith(todayName, ignoreCase = true) }
+                                            ?: weekdayHours.first()
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                         Text(
-                                            text = if (showAllHours) "Opening hours" else weekdayHours.first(),
+                                            text = if (showAllHours) "Opening hours" else todayLine,
                                             style = MaterialTheme.typography.labelLarge,
                                             modifier = Modifier.weight(1f),
                                         )
@@ -1605,8 +1621,8 @@ fun MapsScreen(
                             }
                         }
 
-                        val hasOsmExtras = place.openingHours != null && weekdayHours.isEmpty() ||
-                            place.cuisine != null || place.wheelchair == "yes"
+                        val hasOsmExtras = (place.openingHours != null && weekdayHours.isEmpty()) ||
+                            place.cuisine != null || !place.operatorName.isNullOrBlank() || place.wheelchair == "yes"
                         if (hasOsmExtras) {
                             Row(
                                 modifier = Modifier
@@ -1617,26 +1633,65 @@ fun MapsScreen(
                             ) {
                                 if (weekdayHours.isEmpty()) {
                                     place.openingHours?.let { hours ->
-                                        AssistChip(
-                                            onClick = {},
-                                            leadingIcon = { Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                            label = { Text(hours, maxLines = 1) },
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                                Text(hours, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                            }
+                                        }
                                     }
                                 }
                                 place.cuisine?.let { cuisine ->
-                                    AssistChip(
-                                        onClick = {},
-                                        leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text(cuisine, maxLines = 1) },
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Text(cuisine, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                place.operatorName?.takeIf { it.isNotBlank() }?.let { operator ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Text(operator, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
                                 }
                                 place.wheelchair?.takeIf { it == "yes" }?.let {
-                                    AssistChip(
-                                        onClick = {},
-                                        leadingIcon = { Icon(Icons.Filled.Accessible, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        label = { Text("Accessible") },
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Accessible, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Text("Accessible", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }

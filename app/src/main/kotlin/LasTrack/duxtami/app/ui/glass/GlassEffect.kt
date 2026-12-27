@@ -118,15 +118,6 @@ fun Modifier.liquidGlass(
     frozen: () -> Boolean = { false },
     loopBucket: (() -> Int)? = LocalBackdropLoopBucket.current,
 ): Modifier {
-    if (!isGlassAllowed()) return this
-    val backdrop = LocalAppBackdrop.current
-    val density = LocalDensity.current
-    val resolutionScale = backdropScale.coerceIn(0.05f, 1f)
-    val blurPx = with(density) { blurRadiusDp.dp.toPx() } * resolutionScale
-    val saturation = glassSaturation(config.vibrancy)
-    val lensHeightPx = with(density) { (config.lensHeight * LENS_MAX_DP).dp.toPx() } * resolutionScale
-    val lensAmountPx = with(density) { (config.lensAmount * LENS_MAX_DP).dp.toPx() } * resolutionScale
-
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val surfaceTintColor = if (config.surfaceTintColor.isSpecified) {
         config.surfaceTintColor
@@ -136,11 +127,19 @@ fun Modifier.liquidGlass(
         Color(0xFFFAFAFA)
     }
 
-    if (shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())) {
+    if (!isGlassAllowed() || shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())) {
         return this
             .clip(shape)
             .background(surfaceTintColor.copy(alpha = config.surfaceOpacity.coerceIn(0f, 1f)))
     }
+
+    val backdrop = LocalAppBackdrop.current
+    val density = LocalDensity.current
+    val resolutionScale = backdropScale.coerceIn(0.05f, 1f)
+    val blurPx = with(density) { blurRadiusDp.dp.toPx() } * resolutionScale
+    val saturation = glassSaturation(config.vibrancy)
+    val lensHeightPx = with(density) { (config.lensHeight * LENS_MAX_DP).dp.toPx() } * resolutionScale
+    val lensAmountPx = with(density) { (config.lensAmount * LENS_MAX_DP).dp.toPx() } * resolutionScale
 
     val animatedHighlightAngle = HighlightAngleFrozen
     val shapeBlock: () -> Shape = remember(shape) { { shape } }
