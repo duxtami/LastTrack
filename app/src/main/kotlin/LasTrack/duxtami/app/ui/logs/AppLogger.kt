@@ -9,6 +9,7 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Lightweight, zero-dependency crash & diagnostic logger persisted locally inside `filesDir/logs/`.
@@ -29,6 +30,9 @@ object AppLogger {
     private var installed = false
 
     private val lock = Any()
+    private val writer = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LastTrack-Logger").apply { isDaemon = true }
+    }
 
     private fun logFile(context: Context): File {
         val dir = File(context.filesDir, DIR_NAME).also { it.mkdirs() }
@@ -123,13 +127,16 @@ object AppLogger {
     fun clearLogs(context: Context) = synchronized(lock) {
         runCatching { logFile(context).delete() }
         runCatching { crashFlagFile(context).delete() }
-        i("App", "Logs cleared by user")
     }
 
     private fun appendAsync(context: Context, text: String) {
         runCatching {
-            synchronized(lock) {
-                appendLocked(context, text)
+            writer.execute {
+                runCatching {
+                    synchronized(lock) {
+                        appendLocked(context, text)
+                    }
+                }
             }
         }
     }

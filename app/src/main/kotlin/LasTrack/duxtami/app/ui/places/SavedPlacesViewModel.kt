@@ -120,6 +120,7 @@ class SavedPlacesViewModel @Inject constructor(
             preferences.update { prefs ->
                 prefs.copy(customPlaceChips = prefs.customPlaceChips.filterNot { it.equals(label, ignoreCase = true) }.toSet())
             }
+            repository.clearCustomLabel(label)
             if (selectedFilter.value.equals(label, ignoreCase = true)) {
                 selectedFilter.value = null
             }
@@ -169,9 +170,14 @@ class SavedPlacesViewModel @Inject constructor(
             iconKey = iconKey,
             iconColor = iconColor,
         )
-        if (category == PlaceCategory.PARKING) return recordingManager.markParking(place)
-        repository.savePlace(place)
-        return true
+        if (category == PlaceCategory.PARKING) {
+            val saved = recordingManager.markParking(place)
+            if (!saved && savedImagePath != null) runCatching { File(savedImagePath).delete() }
+            return saved
+        }
+        return runCatching { repository.savePlace(place) }.onFailure {
+            if (savedImagePath != null) runCatching { File(savedImagePath).delete() }
+        }.isSuccess
     }
 
     suspend fun updatePlaceAsync(
@@ -187,29 +193,31 @@ class SavedPlacesViewModel @Inject constructor(
         iconColor: Int? = null,
     ): Boolean {
         val existing = repository.get(id) ?: return false
-        val parsed = CoordinateParser.resolveAndParse(rawCoordinates)
-        val lat = parsed?.latitude ?: existing.latitude
-        val lon = parsed?.longitude ?: existing.longitude
+        val parsed = CoordinateParser.resolveAndParse(rawCoordinates) ?: return false
+        val lat = parsed.latitude
+        val lon = parsed.longitude
 
+        var imageToDeleteAfterSave: String? = null
         val finalImagePath = when {
             removeImage -> {
-                if (existing.imagePath != null) {
-                    runCatching { File(existing.imagePath).delete() }
-                }
+                imageToDeleteAfterSave = existing.imagePath
                 null
             }
             imageUri != null && imageUri != existing.imagePath -> {
-                if (existing.imagePath != null) {
-                    runCatching { File(existing.imagePath).delete() }
+                val newlySaved = repository.saveImage(imageUri)
+                if (newlySaved != null) {
+                    imageToDeleteAfterSave = existing.imagePath
+                    newlySaved
+                } else {
+                    existing.imagePath
                 }
-                repository.saveImage(imageUri)
             }
             else -> existing.imagePath
         }
 
         val updated = existing.copy(
             isReminderActive = category == PlaceCategory.PARKING && existing.isReminderActive,
-            reminderNote = if (category == PlaceCategory.PARKING) description?.ifBlank { null } else null,
+            reminderNote = if (category == PlaceCategory.PARKING) description?.trim()?.ifBlank { null } else null,
             name = name.trim().ifEmpty { existing.name },
             latitude = lat,
             longitude = lon,
@@ -220,11 +228,17 @@ class SavedPlacesViewModel @Inject constructor(
             iconKey = iconKey,
             iconColor = iconColor,
         )
-        if (category == PlaceCategory.PARKING && existing.category != PlaceCategory.PARKING) {
-            return recordingManager.markParking(updated)
+        val ok = if (category == PlaceCategory.PARKING && existing.category != PlaceCategory.PARKING) {
+            recordingManager.markParking(updated)
+        } else {
+            runCatching { repository.savePlace(updated) }.isSuccess
         }
-        repository.savePlace(updated)
-        return true
+        if (ok) {
+            imageToDeleteAfterSave?.let { runCatching { File(it).delete() } }
+        } else if (finalImagePath != null && finalImagePath != existing.imagePath) {
+            runCatching { File(finalImagePath).delete() }
+        }
+        return ok
     }
 
     fun deletePlace(id: String) {

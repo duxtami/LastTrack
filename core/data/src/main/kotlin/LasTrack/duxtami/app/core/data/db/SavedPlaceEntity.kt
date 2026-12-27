@@ -19,4 +19,5 @@ data class SavedPlaceEntity(
     val iconKey: String? = null,
     val showOnMap: Boolean = true,
     val iconColor: Int? = null,
+    val customLabel: String? = null,
 )

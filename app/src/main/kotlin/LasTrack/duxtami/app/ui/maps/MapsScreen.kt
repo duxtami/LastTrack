@@ -801,23 +801,32 @@ fun MapsScreen(
                     }
                 }
 
-                if (state.selected == MapProviderId.OPEN_STREET_MAP &&
-                    state.basemap?.id in listOf("osm_satellite", "osm_satellite_hybrid")
-                ) {
+                val attributionPair: Pair<String, String?>? = when (state.selected) {
+                    MapProviderId.GOOGLE_MAPS -> "Map data © Google" to "https://www.google.com/help/terms_maps/"
+                    MapProviderId.ARCGIS -> "Imagery & Maps © Esri, Maxar, Earthstar Geographics" to "https://www.esri.com/en-us/legal/terms/full-master-agreement"
+                    MapProviderId.OPEN_STREET_MAP -> when (state.basemap?.id) {
+                        "osm_satellite" -> "Sentinel-2 cloudless © EOX · OpenAerialMap · © OpenStreetMap" to "https://s2maps.eu/"
+                        "osm_satellite_hybrid" -> "Sentinel-2 cloudless © EOX · OpenAerialMap · © OpenStreetMap" to "https://s2maps.eu/"
+                        "osm_topo" -> "© OpenTopoMap (CC-BY-SA) · © OpenStreetMap" to "https://opentopomap.org/"
+                        "osm_cyclosm" -> "© CyclOSM · © OpenStreetMap contributors" to "https://www.cyclosm.org/"
+                        "osm_hot" -> "HOT Style · © OpenStreetMap contributors" to "https://www.openstreetmap.org/copyright"
+                        else -> "© OpenStreetMap contributors" to "https://www.openstreetmap.org/copyright"
+                    }
+                    MapProviderId.MAPBOX -> null // Native Mapbox SDK renders its own attribution ornament (fallback handled separately).
+                }
+                attributionPair?.let { (label, termsUrl) ->
                     val uriHandler = LocalUriHandler.current
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     ) {
                         Text(
-                            text = if (state.basemap?.id == "osm_satellite_hybrid") {
-                                "Imagery © Esri, Maxar, Earthstar Geographics · OpenStreetMap"
-                            } else {
-                                "Imagery © Esri, Maxar, Earthstar Geographics"
-                            },
+                            text = label,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier
-                                .clickable { uriHandler.openUri("https://www.esri.com/en-us/legal/terms/full-master-agreement") }
+                                .clickable(enabled = termsUrl != null) {
+                                    termsUrl?.let { url -> runCatching { uriHandler.openUri(url) } }
+                                }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -887,7 +896,7 @@ fun MapsScreen(
                                     }
                                     IconButton(onClick = {
                                         viewModel.flipActiveRoute()
-                                        Toast.makeText(context, "Flipped route (B → A)", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Flipped route (A ↔ B)", Toast.LENGTH_SHORT).show()
                                     }, modifier = Modifier.size(34.dp)) {
                                         Icon(Icons.Filled.SwapVert, contentDescription = "Flip route")
                                     }
@@ -945,7 +954,7 @@ fun MapsScreen(
                                         }
                                         IconButton(onClick = {
                                             viewModel.flipActiveRoute()
-                                            Toast.makeText(context, "Route flipped (B → A)", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
                                         }, modifier = Modifier.size(36.dp)) {
                                             Icon(Icons.Filled.SwapVert, contentDescription = "Flip route A ↔ B", tint = MaterialTheme.colorScheme.secondary)
                                         }
@@ -1375,7 +1384,13 @@ fun MapsScreen(
                             effectiveWebsite?.let { site ->
                                 FilledTonalButton(
                                     onClick = {
-                                        val normalized = if (site.startsWith("http")) site else "https://$site"
+                                        val trimmed = site.trim()
+                                        val lower = trimmed.lowercase(Locale.US)
+                                        val normalized = when {
+                                            lower.startsWith("http://") || lower.startsWith("https://") -> trimmed
+                                            trimmed.contains("://") -> return@FilledTonalButton
+                                            else -> "https://$trimmed"
+                                        }
                                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized))) }
                                     },
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -1387,12 +1402,20 @@ fun MapsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val shareText = "${place.title}\n${place.address}\nhttps://maps.google.com/?q=${place.latitude},${place.longitude}"
+                                    val shareText = buildString {
+                                        append(place.title)
+                                        if (place.address.isNotBlank()) append('\n').append(place.address)
+                                        append("\nhttps://maps.google.com/?q=${place.latitude},${place.longitude}")
+                                    }
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         putExtra(Intent.EXTRA_TEXT, shareText)
                                         type = "text/plain"
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Share Place"))
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(send, "Share Place"))
+                                    }.onFailure {
+                                        Toast.makeText(context, "No app available to share place", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             ) {
@@ -2867,7 +2890,15 @@ fun LiveMapView(
     // Tile Source, Dark Filter, Overlays & Live Places sync
     val isAerial = provider == MapProviderId.OPEN_STREET_MAP &&
         basemapId in listOf("osm_satellite", "osm_satellite_hybrid")
-    LaunchedEffect(provider, basemapId) {
+    val aerialBand = if (isAerial) {
+        IndependentSatelliteSources.satelliteLayers(
+            hybrid = basemapId == "osm_satellite_hybrid",
+            zoom = initialCamera.zoom.toInt().coerceIn(0, 19),
+        )
+    } else {
+        emptyList()
+    }
+    LaunchedEffect(provider, basemapId, aerialBand) {
         if (isDisposed) return@LaunchedEffect
         runCatching {
             val zoom = initialCamera.zoom.toInt().coerceIn(0, 19)

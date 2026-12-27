@@ -20,7 +20,10 @@ object RouteImageStore {
 
     private fun dir(context: Context): File = File(context.filesDir, "route_images").also { it.mkdirs() }
 
-    fun imageFile(context: Context, routeId: String): File = File(dir(context), "$routeId.jpg")
+    private fun safeRouteKey(routeId: String): String =
+        routeId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "route" }
+
+    fun imageFile(context: Context, routeId: String): File = File(dir(context), "${safeRouteKey(routeId)}.jpg")
 
     fun getImagePath(context: Context, routeId: String): String? {
         val file = imageFile(context, routeId)
@@ -28,19 +31,49 @@ object RouteImageStore {
     }
 
     suspend fun saveImage(context: Context, routeId: String, sourceUri: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
+        val dest = imageFile(context, routeId)
+        val tmp = File(dest.parentFile, "${dest.name}.tmp")
+        try {
             val uri = Uri.parse(sourceUri)
-            val dest = imageFile(context, routeId)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+            val maxBytes = 25L * 1024L * 1024L
+            var copied = 0L
+            input.use { src ->
+                FileOutputStream(tmp).use { dst ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        copied += read
+                        if (copied > maxBytes) {
+                            throw IllegalStateException("Route image exceeds 25 MB limit")
+                        }
+                        dst.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (copied <= 0L) {
+                runCatching { tmp.delete() }
+                return@withContext null
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
             }
             _revision.value += 1
             dest.absolutePath
-        }.getOrNull()
+        } catch (_: Exception) {
+            runCatching { tmp.delete() }
+            null
+        }
     }
 
     fun deleteImage(context: Context, routeId: String) {
         runCatching { imageFile(context, routeId).delete() }
+        _revision.value += 1
+    }
+
+    fun notifyChanged() {
         _revision.value += 1
     }
 }

@@ -159,7 +159,7 @@ fun SettingsScreen(
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var showBackupRestore by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
-    val hasRecentCrash = remember { AppLogger.hasRecentCrash(context) }
+    val hasRecentCrash = remember(showLogs) { AppLogger.hasRecentCrash(context) }
 
     val versionName = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.2.0"
@@ -169,6 +169,7 @@ fun SettingsScreen(
         BackHandler { showBackupRestore = false }
         BackupRestoreScreen(
             backupManager = viewModel.backupManager,
+            preferencesRepository = viewModel.preferencesRepository,
             onBack = { showBackupRestore = false },
         )
         return

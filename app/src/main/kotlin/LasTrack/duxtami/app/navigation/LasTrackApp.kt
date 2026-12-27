@@ -24,7 +24,6 @@ import LasTrack.duxtami.app.ui.importflow.ImportViewModel
 import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.maps.MapsScreen
 import LasTrack.duxtami.app.ui.places.SavedPlacesScreen
-import LasTrack.duxtami.app.ui.routes.RoutesScreen
 import LasTrack.duxtami.app.ui.settings.SettingsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -486,10 +485,12 @@ private fun AppNavHost(
             Routes.ROUTES_PATTERN,
             arguments = listOf(navArgument("search") { type = NavType.BoolType; defaultValue = false }),
         ) { entry ->
-            RoutesScreen(
-                focusSearch = entry.arguments?.getBoolean("search") ?: false,
+            HomeScreen(
                 onImportClick = onImportClick,
+                onOpenMapRecord = { navController.navigateTopLevel(Routes.MAPS) },
                 onOpenRoute = { navController.navigate(Routes.details(it)) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                initialSearch = entry.arguments?.getBoolean("search") ?: false,
             )
         }
         composable(

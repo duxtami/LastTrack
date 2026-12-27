@@ -5,11 +5,14 @@ import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.PreferencesRepository
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -21,7 +24,10 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "lasttrack_preferences")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "lasttrack_preferences",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 @Singleton
 class DataStorePreferencesRepository @Inject constructor(
@@ -66,6 +72,9 @@ class DataStorePreferencesRepository @Inject constructor(
         val lastMapPitch = doublePreferencesKey("last_map_pitch")
         val activeRouteId = stringPreferencesKey("active_route_id")
         val routeSortOrder = stringPreferencesKey("route_sort_order")
+        val autoBackupEnabled = booleanPreferencesKey("auto_backup_enabled")
+        val autoBackupTreeUri = stringPreferencesKey("auto_backup_tree_uri")
+        val lastAutoBackupAt = longPreferencesKey("last_auto_backup_at")
 
         fun providerBasemap(id: MapProviderId) = stringPreferencesKey("basemap_provider_${id.name}")
     }
@@ -75,58 +84,66 @@ class DataStorePreferencesRepository @Inject constructor(
         .map { it.toAppPreferences() }
 
     override suspend fun update(transform: (AppPreferences) -> AppPreferences) {
-        context.dataStore.edit { prefs ->
-            val next = transform(prefs.toAppPreferences())
-            prefs[Keys.theme] = next.themeMode.name
-            prefs[Keys.navBarStyle] = next.navBarStyle.name
-            prefs[Keys.dynamicColor] = next.dynamicColor
-            prefs[Keys.amoled] = next.amoled
-            prefs[Keys.mapProvider] = next.mapProvider.name
-            prefs[Keys.basemap] = next.basemapId
-            MapProviderId.entries.forEach { provider ->
-                val styleId = next.providerBasemaps[provider]
-                if (styleId != null) {
-                    prefs[Keys.providerBasemap(provider)] = styleId
-                } else {
-                    prefs.remove(Keys.providerBasemap(provider))
+        try {
+            context.dataStore.edit { prefs ->
+                val d = AppPreferences()
+                val next = transform(prefs.toAppPreferences())
+                prefs[Keys.theme] = next.themeMode.name
+                prefs[Keys.navBarStyle] = next.navBarStyle.name
+                prefs[Keys.dynamicColor] = next.dynamicColor
+                prefs[Keys.amoled] = next.amoled
+                prefs[Keys.mapProvider] = next.mapProvider.name
+                prefs[Keys.basemap] = next.basemapId
+                MapProviderId.entries.forEach { provider ->
+                    val styleId = next.providerBasemaps[provider]
+                    if (styleId != null) {
+                        prefs[Keys.providerBasemap(provider)] = styleId
+                    } else {
+                        prefs.remove(Keys.providerBasemap(provider))
+                    }
                 }
+                prefs[Keys.showMapPlaces] = next.showMapPlaces
+                prefs[Keys.autoFit] = next.autoFitRoute
+                prefs[Keys.startEnd] = next.showStartEndMarkers
+                prefs[Keys.waypoints] = next.showWaypoints
+                prefs[Keys.compass] = next.showCompass
+                prefs[Keys.scale] = next.showScale
+                prefs[Keys.lineWidth] = next.routeLineWidth.name
+                prefs[Keys.lineStyle] = next.routeLineStyle.name
+                prefs[Keys.routeColorMode] = next.routeColorMode.name
+                prefs[Keys.routeLineColor] = next.routeLineColor
+                prefs[Keys.parkingMarkerStyle] = next.parkingMarkerStyle.name
+                prefs[Keys.startMarkerStyle] = next.startMarkerStyle.name
+                prefs[Keys.endMarkerStyle] = next.endMarkerStyle.name
+                prefs[Keys.waypointMarkerStyle] = next.waypointMarkerStyle.name
+                prefs[Keys.routePreviewMode] = next.routePreviewMode.name
+                prefs[Keys.placePreviewMode] = next.placePreviewMode.name
+                prefs[Keys.hiddenPlaceCategories] = next.hiddenPlaceCategories
+                prefs[Keys.customPlaceChips] = next.customPlaceChips
+                prefs[Keys.autoOpen] = next.autoOpenImported
+                prefs[Keys.mapboxToken] = next.mapboxAccessToken
+                prefs[Keys.mapboxStyle] = next.mapboxStyleUri
+                prefs[Keys.googlePlacesKey] = next.googlePlacesApiKey
+                prefs[Keys.map3d] = next.map3d
+                prefs[Keys.visibleRouteIds] = next.visibleRouteIds
+                prefs[Keys.lastMapLat] = next.lastMapLat.takeIf { it.isFinite() && it in -90.0..90.0 } ?: d.lastMapLat
+                prefs[Keys.lastMapLon] = next.lastMapLon.takeIf { it.isFinite() && it in -180.0..180.0 } ?: d.lastMapLon
+                prefs[Keys.lastMapZoom] = next.lastMapZoom.takeIf { it.isFinite() && it in 1.0..22.0 } ?: d.lastMapZoom
+                prefs[Keys.lastMapBearing] = next.lastMapBearing.takeIf { it.isFinite() } ?: d.lastMapBearing
+                prefs[Keys.lastMapPitch] = next.lastMapPitch.takeIf { it.isFinite() && it in 0.0..85.0 } ?: d.lastMapPitch
+                val activeRoute = next.activeRouteId
+                if (activeRoute != null) {
+                    prefs[Keys.activeRouteId] = activeRoute
+                } else {
+                    prefs.remove(Keys.activeRouteId)
+                }
+                prefs[Keys.routeSortOrder] = next.routeSortOrder.name
+                prefs[Keys.autoBackupEnabled] = next.autoBackupEnabled
+                prefs[Keys.autoBackupTreeUri] = next.autoBackupTreeUri
+                prefs[Keys.lastAutoBackupAt] = next.lastAutoBackupAt
             }
-            prefs[Keys.showMapPlaces] = next.showMapPlaces
-            prefs[Keys.autoFit] = next.autoFitRoute
-            prefs[Keys.startEnd] = next.showStartEndMarkers
-            prefs[Keys.waypoints] = next.showWaypoints
-            prefs[Keys.compass] = next.showCompass
-            prefs[Keys.scale] = next.showScale
-            prefs[Keys.lineWidth] = next.routeLineWidth.name
-            prefs[Keys.lineStyle] = next.routeLineStyle.name
-            prefs[Keys.routeColorMode] = next.routeColorMode.name
-            prefs[Keys.routeLineColor] = next.routeLineColor
-            prefs[Keys.parkingMarkerStyle] = next.parkingMarkerStyle.name
-            prefs[Keys.startMarkerStyle] = next.startMarkerStyle.name
-            prefs[Keys.endMarkerStyle] = next.endMarkerStyle.name
-            prefs[Keys.waypointMarkerStyle] = next.waypointMarkerStyle.name
-            prefs[Keys.routePreviewMode] = next.routePreviewMode.name
-            prefs[Keys.placePreviewMode] = next.placePreviewMode.name
-            prefs[Keys.hiddenPlaceCategories] = next.hiddenPlaceCategories
-            prefs[Keys.customPlaceChips] = next.customPlaceChips
-            prefs[Keys.autoOpen] = next.autoOpenImported
-            prefs[Keys.mapboxToken] = next.mapboxAccessToken
-            prefs[Keys.mapboxStyle] = next.mapboxStyleUri
-            prefs[Keys.googlePlacesKey] = next.googlePlacesApiKey
-            prefs[Keys.map3d] = next.map3d
-            prefs[Keys.visibleRouteIds] = next.visibleRouteIds
-            prefs[Keys.lastMapLat] = next.lastMapLat
-            prefs[Keys.lastMapLon] = next.lastMapLon
-            prefs[Keys.lastMapZoom] = next.lastMapZoom
-            prefs[Keys.lastMapBearing] = next.lastMapBearing
-            prefs[Keys.lastMapPitch] = next.lastMapPitch
-            val activeRoute = next.activeRouteId
-            if (activeRoute != null) {
-                prefs[Keys.activeRouteId] = activeRoute
-            } else {
-                prefs.remove(Keys.activeRouteId)
-            }
-            prefs[Keys.routeSortOrder] = next.routeSortOrder.name
+        } catch (_: IOException) {
+            // Avoid crashing the app on transient storage pressure
         }
     }
 
@@ -177,6 +194,9 @@ class DataStorePreferencesRepository @Inject constructor(
             lastMapPitch = this[Keys.lastMapPitch] ?: d.lastMapPitch,
             activeRouteId = this[Keys.activeRouteId],
             routeSortOrder = enumOrDefault(this[Keys.routeSortOrder], d.routeSortOrder),
+            autoBackupEnabled = this[Keys.autoBackupEnabled] ?: d.autoBackupEnabled,
+            autoBackupTreeUri = this[Keys.autoBackupTreeUri].orEmpty(),
+            lastAutoBackupAt = this[Keys.lastAutoBackupAt] ?: d.lastAutoBackupAt,
         )
     }
 

@@ -27,7 +27,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -116,6 +119,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,30 +156,44 @@ fun SavedPlacesScreen(
     val isGlassNav = LocalIsGlassNavBar.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var editingPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var viewingPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var showActionChoiceSheet by remember { mutableStateOf(false) }
-    var showManageChipsSheet by remember { mutableStateOf(false) }
-    var searchActive by remember { mutableStateOf(false) }
+    var showActionChoiceSheet by rememberSaveable { mutableStateOf(false) }
+    var showManageChipsSheet by rememberSaveable { mutableStateOf(false) }
+    var searchActive by rememberSaveable { mutableStateOf(false) }
     var actionPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var placeToDelete by remember { mutableStateOf<SavedPlace?>(null) }
 
-    var sharedImport by remember { mutableStateOf(false) }
-    var initialCoords by remember { mutableStateOf<String?>(null) }
-    var initialName by remember { mutableStateOf<String?>(null) }
+    var sharedImport by rememberSaveable { mutableStateOf(false) }
+    var initialCoords by rememberSaveable { mutableStateOf<String?>(null) }
+    var initialName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingLocationCallback by remember { mutableStateOf<((Double, Double) -> Unit)?>(null) }
+
+    BackHandler(enabled = searchActive) {
+        viewModel.setSearchQuery("")
+        searchActive = false
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { perms ->
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val callback = pendingLocationCallback
+        pendingLocationCallback = null
         if (granted) {
-            fetchAndSetCurrentLocation(context) { lat, lon ->
-                initialCoords = "$lat, $lon"
-                initialName = "My Location (${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date())})"
-                showAddDialog = true
+            if (callback != null) {
+                fetchAndSetCurrentLocation(context, callback)
+            } else {
+                fetchAndSetCurrentLocation(context) { lat, lon ->
+                    initialCoords = "$lat, $lon"
+                    initialName = "My Location (${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date())})"
+                    showAddDialog = true
+                }
             }
+        } else {
+            Toast.makeText(context, "Location permission denied. Enter coordinates manually or enable it in Settings.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -208,7 +226,7 @@ fun SavedPlacesScreen(
                                     viewModel.setSearchQuery("")
                                     searchActive = false
                                 }) {
-                                    Icon(Icons.Filled.Close, contentDescription = null)
+                                    Icon(Icons.Filled.Close, contentDescription = "Close search")
                                 }
                             },
                         )
@@ -483,15 +501,20 @@ fun SavedPlacesScreen(
                 if (fine || coarse) {
                     fetchAndSetCurrentLocation(context, onLocationReady)
                 } else {
+                    pendingLocationCallback = onLocationReady
                     permissionLauncher.launch(
                         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                     )
                 }
             },
             onAddCustomLabel = viewModel::addCustomLabel,
-            onSubmit = { name, coords, category, customLabel, desc, imgUri, _, iconKey, iconColor ->
+            onSubmit = { name, coords, category, customLabel, desc, imgUri, _, iconKey, iconColor, onDone ->
                 scope.launch {
-                    val ok = viewModel.addPlaceAsync(name, coords, category, customLabel, desc, imgUri, iconKey, iconColor)
+                    val ok = try {
+                        viewModel.addPlaceAsync(name, coords, category, customLabel, desc, imgUri, iconKey, iconColor)
+                    } finally {
+                        onDone()
+                    }
                     if (ok) {
                         viewModel.setFilter(null)
                         viewModel.setSearchQuery("")
@@ -524,22 +547,37 @@ fun SavedPlacesScreen(
             availableCategories = state.availableCategories,
             availableCustomLabels = state.availableCustomLabels,
             onDismiss = { editingPlace = null },
-            onRequestLocation = { onLocationReady -> fetchAndSetCurrentLocation(context, onLocationReady) },
-            onAddCustomLabel = viewModel::addCustomLabel,
-            onSubmit = { name, coords, category, customLabel, desc, imgUri, removeImg, iconKey, iconColor ->
-                scope.launch {
-                    val ok = viewModel.updatePlaceAsync(
-                        id = place.id,
-                        name = name,
-                        rawCoordinates = coords,
-                        category = category,
-                        customLabel = customLabel,
-                        description = desc,
-                        imageUri = imgUri,
-                        removeImage = removeImg,
-                        iconKey = iconKey,
-                        iconColor = iconColor,
+            onRequestLocation = { onLocationReady ->
+                val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                if (fine || coarse) {
+                    fetchAndSetCurrentLocation(context, onLocationReady)
+                } else {
+                    pendingLocationCallback = onLocationReady
+                    permissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                     )
+                }
+            },
+            onAddCustomLabel = viewModel::addCustomLabel,
+            onSubmit = { name, coords, category, customLabel, desc, imgUri, removeImg, iconKey, iconColor, onDone ->
+                scope.launch {
+                    val ok = try {
+                        viewModel.updatePlaceAsync(
+                            id = place.id,
+                            name = name,
+                            rawCoordinates = coords,
+                            category = category,
+                            customLabel = customLabel,
+                            description = desc,
+                            imageUri = imgUri,
+                            removeImage = removeImg,
+                            iconKey = iconKey,
+                            iconColor = iconColor,
+                        )
+                    } finally {
+                        onDone()
+                    }
                     if (ok) {
                         Toast.makeText(context, "Place updated successfully", Toast.LENGTH_SHORT).show()
                         editingPlace = null
@@ -587,7 +625,11 @@ fun SavedPlacesScreen(
                     putExtra(Intent.EXTRA_TEXT, shareText)
                     type = "text/plain"
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "Share Location"))
+                runCatching {
+                    context.startActivity(Intent.createChooser(sendIntent, "Share Location"))
+                }.onFailure {
+                    Toast.makeText(context, "No app available to share location", Toast.LENGTH_SHORT).show()
+                }
             },
         )
     }
@@ -627,10 +669,27 @@ private fun fetchAndSetCurrentLocation(context: Context, onLocation: (Double, Do
         val best = lastGps ?: lastNet
         if (best != null) {
             onLocation(best.latitude, best.longitude)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val provider = when {
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false) -> LocationManager.FUSED_PROVIDER
+                runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) -> LocationManager.GPS_PROVIDER
+                else -> LocationManager.NETWORK_PROVIDER
+            }
+            Toast.makeText(context, "Acquiring GPS fix…", Toast.LENGTH_SHORT).show()
+            lm.getCurrentLocation(provider, CancellationSignal(), ContextCompat.getMainExecutor(context)) { loc ->
+                if (loc != null) {
+                    onLocation(loc.latitude, loc.longitude)
+                } else {
+                    Toast.makeText(context, "Couldn’t get a GPS fix. Try moving outdoors or enter coordinates manually.", Toast.LENGTH_LONG).show()
+                }
+            }
         } else {
             Toast.makeText(context, "Acquiring GPS fix… please try again in a moment", Toast.LENGTH_SHORT).show()
         }
     } catch (_: SecurityException) {
+        Toast.makeText(context, "Location permission is required to read current GPS.", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1165,27 +1224,29 @@ fun PlaceFormBottomSheet(
         removeImage: Boolean,
         iconKey: String?,
         iconColor: Int?,
+        onDone: () -> Unit,
     ) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var activeSection by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf(initialName.orEmpty()) }
-    var coordinatesInput by remember { mutableStateOf(initialCoords.orEmpty()) }
-    var selectedCategory by remember { mutableStateOf(initialCategory) }
-    var customLabelInput by remember { mutableStateOf(initialCustomLabel.orEmpty()) }
-    var isCustomSelected by remember { mutableStateOf(!initialCustomLabel.isNullOrBlank()) }
-    var selectedIconKey by remember { mutableStateOf(initialIconKey) }
-    var selectedIconColor by remember { mutableStateOf(initialIconColor) }
-    var description by remember { mutableStateOf(initialDesc) }
-    var selectedImageUri by remember { mutableStateOf(initialImageUri) }
-    var removeExistingImage by remember { mutableStateOf(false) }
+    var activeSection by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf(initialName.orEmpty()) }
+    var coordinatesInput by rememberSaveable { mutableStateOf(initialCoords.orEmpty()) }
+    var selectedCategory by rememberSaveable { mutableStateOf(initialCategory) }
+    var customLabelInput by rememberSaveable { mutableStateOf(initialCustomLabel.orEmpty()) }
+    var isCustomSelected by rememberSaveable { mutableStateOf(!initialCustomLabel.isNullOrBlank()) }
+    var selectedIconKey by rememberSaveable { mutableStateOf(initialIconKey) }
+    var selectedIconColor by rememberSaveable { mutableStateOf(initialIconColor) }
+    var description by rememberSaveable { mutableStateOf(initialDesc) }
+    var selectedImageUri by rememberSaveable { mutableStateOf(initialImageUri) }
+    var removeExistingImage by rememberSaveable { mutableStateOf(false) }
     var isResolvingUrl by remember { mutableStateOf(false) }
-    var pendingQuery by remember(initialCoords) { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var pendingQuery by rememberSaveable(initialCoords) { mutableStateOf<String?>(null) }
     var matches by remember(initialCoords) { mutableStateOf(emptyList<PlaceSearchResult>()) }
-    var showCreateLabelDialog by remember { mutableStateOf(false) }
-    var newLabelInput by remember { mutableStateOf("") }
+    var showCreateLabelDialog by rememberSaveable { mutableStateOf(false) }
+    var newLabelInput by rememberSaveable { mutableStateOf("") }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -1195,18 +1256,19 @@ fun PlaceFormBottomSheet(
     }
 
     LaunchedEffect(initialCoords) {
-        if (!initialCoords.isNullOrBlank()) {
+        val raw = initialCoords?.trim().orEmpty()
+        if (raw.isNotEmpty() && (raw.contains("://") || CoordinateParser.parse(raw) == null)) {
             isResolvingUrl = true
             var query: String? = null
-            val parsed = CoordinateParser.resolveAndParse(initialCoords) { query = it }
-            if (coordinatesInput == initialCoords && parsed != null) {
+            val parsed = CoordinateParser.resolveAndParse(raw) { query = it }
+            if (coordinatesInput.trim() == raw && parsed != null) {
                 coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
                 if (name.isBlank()) name = parsed.suggestedName.orEmpty()
-            } else if (coordinatesInput == initialCoords && query != null) {
+            } else if (coordinatesInput.trim() == raw && query != null) {
                 pendingQuery = query
                 coordinatesInput = ""
                 if (name.isBlank()) name = query.orEmpty().substringBefore(',').trim()
-            } else if (coordinatesInput == initialCoords && parsed == null) {
+            } else if (coordinatesInput.trim() == raw && parsed == null) {
                 Toast.makeText(context, "Couldn’t identify one pin. Check your connection or paste coordinates.", Toast.LENGTH_LONG).show()
             }
             isResolvingUrl = false
@@ -1330,22 +1392,36 @@ fun PlaceFormBottomSheet(
                                     },
                                     placeholder = { Text("28.6139, 77.2090 or Maps URL") },
                                     trailingIcon = {
-                                        IconButton(onClick = {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                                            if (!clip.isNullOrBlank()) {
-                                                coordinatesInput = clip
-                                                scope.launch {
-                                                    val parsed = CoordinateParser.resolveAndParse(clip)
-                                                    if (parsed != null) {
-                                                        coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
-                                                        if (name.isBlank() && !parsed.suggestedName.isNullOrBlank()) {
-                                                            name = parsed.suggestedName.orEmpty()
+                                        IconButton(
+                                            enabled = !isResolvingUrl,
+                                            onClick = {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                                                if (!clip.isNullOrBlank()) {
+                                                    coordinatesInput = clip
+                                                    scope.launch {
+                                                        isResolvingUrl = true
+                                                        var query: String? = null
+                                                        val parsed = CoordinateParser.resolveAndParse(clip) { query = it }
+                                                        isResolvingUrl = false
+                                                        if (coordinatesInput.trim() == clip) {
+                                                            if (parsed != null) {
+                                                                coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
+                                                                if (name.isBlank() && !parsed.suggestedName.isNullOrBlank()) {
+                                                                    name = parsed.suggestedName.orEmpty()
+                                                                }
+                                                            } else if (query != null) {
+                                                                pendingQuery = query
+                                                                coordinatesInput = ""
+                                                                if (name.isBlank()) name = query.orEmpty().substringBefore(',').trim()
+                                                            } else {
+                                                                Toast.makeText(context, "Couldn’t find coordinates in the pasted text.", Toast.LENGTH_SHORT).show()
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
-                                        }) {
+                                            },
+                                        ) {
                                             Icon(Icons.Filled.ContentPaste, contentDescription = "Paste")
                                         }
                                     },
@@ -1554,6 +1630,8 @@ fun PlaceFormBottomSheet(
 
             Button(
                 onClick = {
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
                     val finalCustomLabel = if (isCustomSelected) customLabelInput.trim().ifEmpty { null } else null
                     onSubmit(
                         name,
@@ -1565,12 +1643,12 @@ fun PlaceFormBottomSheet(
                         removeExistingImage,
                         selectedIconKey,
                         selectedIconColor,
-                    )
+                    ) { isSubmitting = false }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isResolvingUrl && coordinatesInput.isNotBlank(),
+                enabled = !isResolvingUrl && !isSubmitting && coordinatesInput.isNotBlank(),
             ) {
-                Text(submitLabel)
+                Text(if (isSubmitting) "Saving…" else submitLabel)
             }
         }
     }
