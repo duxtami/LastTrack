@@ -167,8 +167,8 @@ object RouteDirectionsEngine {
         val totalDistance = cumDist.last()
         val totalElevGain = cumElevGain.last()
 
-        val firstTs = points.firstNotNullOfOrNull { it.timestampMillis?.takeIf { t -> t > 0L } }
-        val lastTs = points.lastOrNull { (it.timestampMillis ?: 0L) > 0L }?.timestampMillis
+        val firstTs = points.firstNotNullOfOrNull { it.timestamp?.takeIf { t -> t > 0L } }
+        val lastTs = points.lastOrNull { (it.timestamp ?: 0L) > 0L }?.timestamp
         val recordedDurationSec = if (firstTs != null && lastTs != null && lastTs > firstTs) {
             ((lastTs - firstTs) / 1000L).takeIf { it in 5L..(48 * 3600L) }
         } else null
