@@ -69,18 +69,18 @@ object GpxWriter {
                 if (seg.size <= 0) return@forEach
                 writer.append("    <trkseg>\n")
                 for (i in 0 until seg.size) {
-                    val lat = seg.lat(i)
-                    val lon = seg.lon(i)
+                    val lat = seg.latitude(i)
+                    val lon = seg.longitude(i)
                     if (!lat.isFinite() || !lon.isFinite()) continue
                     writer.append("""      <trkpt lat="$lat" lon="$lon">""").append('\n')
                     if (seg.hasElevation) {
-                        val ele = seg.ele(i)
+                        val ele = seg.elevationOrNaN(i)
                         if (ele.isFinite()) {
                             writer.append("        <ele>").append(ele.toString()).append("</ele>\n")
                         }
                     }
                     if (seg.hasTimestamps) {
-                        val ts = seg.time(i)
+                        val ts = seg.timestampOrUnknown(i)
                         if (ts != GeoSegment.TIME_UNKNOWN) {
                             writer.append("        <time>").append(isoFormat.format(Date(ts))).append("</time>\n")
                         }
