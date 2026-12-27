@@ -94,6 +94,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Explore
@@ -103,13 +104,16 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -121,6 +125,7 @@ import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.automirrored.filled.StarHalf
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.AlertDialog
@@ -279,6 +284,7 @@ fun MapsScreen(
 
     var showProviders by remember { mutableStateOf(false) }
     var showNavStepsSheet by remember { mutableStateOf(false) }
+    var showDirectionsPage by remember { mutableStateOf(false) }
     var activeMapView by remember { mutableStateOf<MapView?>(null) }
     var activeMapbox by remember { mutableStateOf<MapboxController?>(null) }
     var showMapboxSetup by remember { mutableStateOf(false) }
@@ -385,8 +391,9 @@ fun MapsScreen(
         }
     }
 
-    BackHandler(enabled = state.isNavigating || state.route != null || selectedPlace != null) {
+    BackHandler(enabled = showDirectionsPage || state.isNavigating || state.route != null || selectedPlace != null) {
         when {
+            showDirectionsPage -> showDirectionsPage = false
             selectedPlace != null -> selectedPlace = null
             state.isNavigating -> viewModel.stopRouteNavigation()
             state.route != null -> viewModel.clearActiveRoute()
@@ -609,6 +616,7 @@ fun MapsScreen(
                         initialCamera = state.cameraState,
                         autoFitRouteId = state.autoFitPendingRouteId,
                         geometry = state.routeGeometry,
+                        approachPoints = state.directionsPlan?.approachPoints.orEmpty(),
                         pinnedRoutes = state.pinnedRoutes,
                         recordedPoints = state.recordedPoints,
                         recordedSegmentStarts = state.recordedSegmentStarts,
@@ -846,38 +854,7 @@ fun MapsScreen(
                     }
                 }
 
-                val attributionPair: Pair<String, String?>? = when (state.selected) {
-                    MapProviderId.GOOGLE_MAPS -> "Map data © Google" to "https://www.google.com/help/terms_maps/"
-                    MapProviderId.ARCGIS -> "Imagery & Maps © Esri, Maxar, Earthstar Geographics" to "https://www.esri.com/en-us/legal/terms/full-master-agreement"
-                    MapProviderId.OPEN_STREET_MAP -> when (state.basemap?.id) {
-                        "osm_satellite" -> "Sentinel-2 cloudless © EOX · OpenAerialMap · © OpenStreetMap" to "https://s2maps.eu/"
-                        "osm_satellite_hybrid" -> "Sentinel-2 cloudless © EOX · OpenAerialMap · © OpenStreetMap" to "https://s2maps.eu/"
-                        "osm_topo" -> "© OpenTopoMap (CC-BY-SA) · © OpenStreetMap" to "https://opentopomap.org/"
-                        "osm_cyclosm" -> "© CyclOSM · © OpenStreetMap contributors" to "https://www.cyclosm.org/"
-                        "osm_hot" -> "HOT Style · © OpenStreetMap contributors" to "https://www.openstreetmap.org/copyright"
-                        else -> "© OpenStreetMap contributors" to "https://www.openstreetmap.org/copyright"
-                    }
-                    MapProviderId.MAPBOX -> null // Native Mapbox SDK renders its own attribution ornament (fallback handled separately).
-                }
-                attributionPair?.let { (label, termsUrl) ->
-                    val uriHandler = LocalUriHandler.current
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier
-                                .clickable(enabled = termsUrl != null) {
-                                    termsUrl?.let { url -> runCatching { uriHandler.openUri(url) } }
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-
-                // Official Google Maps-style Turn-by-Turn Navigation Banner & Route Preview Card
+                // Official Google Maps-style Turn-by-Turn Navigation Banner & Compact Route Pill
                 val activePlan = state.directionsPlan
                 if (state.isNavigating && activePlan != null) {
                     GoogleMapsNavBanner(
@@ -891,20 +868,22 @@ fun MapsScreen(
                     )
                 } else {
                     state.route?.let { route ->
-                        GoogleMapsRoutePreviewCard(
+                        CompactRoutePill(
                             route = route,
-                            plan = activePlan,
-                            travelMode = state.travelMode,
-                            colorMode = state.preferences.routeColorMode,
-                            routeLineColor = state.preferences.routeLineColor,
-                            onSelectTravelMode = viewModel::selectTravelMode,
-                            onStartNavigation = viewModel::startRouteNavigation,
-                            onShowSteps = { showNavStepsSheet = true },
-                            onFlipRoute = {
-                                viewModel.flipActiveRoute()
-                                Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
+                            routeColorArgb = state.preferences.routeLineColor,
+                            onOpenDirections = {
+                                val fallback = locationOverlayRef?.myLocation?.let {
+                                    GeoPoint(it.latitude, it.longitude)
+                                }
+                                viewModel.refreshApproachFromLiveLocation(
+                                    explicitOrigin = state.currentLocation ?: fallback,
+                                )
+                                showDirectionsPage = true
                             },
-                            onCloseRoute = viewModel::clearActiveRoute,
+                            onCloseRoute = {
+                                showDirectionsPage = false
+                                viewModel.clearActiveRoute()
+                            },
                         )
                     }
                 }
@@ -2150,74 +2129,223 @@ fun MapsScreen(
         )
     }
 
-    // --- Provider and Style BottomSheet ---
+    // --- Material 3 Expressive Segmented Provider and Style BottomSheet ---
     if (showProviders) {
-        ModalBottomSheet(onDismissRequest = { showProviders = false }, sheetState = rememberModalBottomSheetState()) {
+        ModalBottomSheet(
+            onDismissRequest = { showProviders = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
             Column(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 32.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    stringResource(R.string.map_provider),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                )
-                state.providers.forEach { option ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = option.id == state.selected,
-                                role = Role.RadioButton,
-                                onClick = {
-                                    viewModel.selectProvider(option.id)
-                                    if (option.id == MapProviderId.OPEN_STREET_MAP) {
-                                        showProviders = false
-                                    }
-                                },
-                            )
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(42.dp),
                     ) {
-                        RadioButton(selected = option.id == state.selected, onClick = null)
-                        Spacer(Modifier.size(16.dp))
-                        Column {
-                            Text(providerName(option.id), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                providerRequirement(option.id),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Layers,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
                             )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = stringResource(R.string.map_provider),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Choose map source & layer style",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Segmented Provider Group
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    state.providers.forEachIndexed { idx, option ->
+                        val selected = option.id == state.selected
+                        val shape = GroupedItemShapes.forIndex(idx, state.providers.size)
+                        val icon = when (option.id) {
+                            MapProviderId.GOOGLE_MAPS -> Icons.Filled.Map
+                            MapProviderId.OPEN_STREET_MAP -> Icons.Filled.Public
+                            MapProviderId.ARCGIS -> Icons.Filled.SatelliteAlt
+                            MapProviderId.MAPBOX -> Icons.Filled.Layers
+                        }
+                        Surface(
+                            onClick = {
+                                viewModel.selectProvider(option.id)
+                                if (option.id == MapProviderId.OPEN_STREET_MAP && state.availableBasemaps.size <= 1) {
+                                    showProviders = false
+                                }
+                            },
+                            shape = shape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = providerName(option.id),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                    Text(
+                                        text = providerRequirement(option.id),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                if (selected) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
+                // Segmented Basemap Style Group
                 if (state.availableBasemaps.size > 1) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                    Text(
-                        stringResource(R.string.basemap_select),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                    )
-                    state.availableBasemaps.forEach { style ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = style.id == state.basemap?.id,
-                                    role = Role.RadioButton,
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.basemap_select),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            state.availableBasemaps.forEachIndexed { idx, style ->
+                                val selected = style.id == state.basemap?.id
+                                val shape = GroupedItemShapes.forIndex(idx, state.availableBasemaps.size)
+                                val styleIcon = when {
+                                    style.id.contains("dark", true) -> Icons.Filled.DarkMode
+                                    style.id.contains("satellite", true) || style.id.contains("hybrid", true) -> Icons.Filled.SatelliteAlt
+                                    style.id.contains("topo", true) || style.id.contains("terrain", true) -> Icons.Filled.Terrain
+                                    style.id.contains("cyclo", true) -> Icons.Filled.DirectionsBike
+                                    else -> Icons.Filled.Map
+                                }
+                                Surface(
                                     onClick = {
                                         viewModel.selectBasemap(style.id)
                                         showProviders = false
                                     },
-                                )
-                                .padding(horizontal = 24.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = style.id == state.basemap?.id, onClick = null)
-                            Spacer(Modifier.size(16.dp))
-                            Text(style.name, style = MaterialTheme.typography.bodyMedium)
+                                    shape = shape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = styleIcon,
+                                            contentDescription = null,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = style.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2474,6 +2602,40 @@ fun MapsScreen(
             onDismiss = { showNavStepsSheet = false },
         )
     }
+
+    val directionsRoute = state.route
+    if (showDirectionsPage && directionsRoute != null) {
+        GoogleMapsDirectionsPage(
+            route = directionsRoute,
+            plan = state.directionsPlan,
+            hasLiveLocation = state.currentLocation != null || locationOverlayRef?.myLocation != null,
+            isLoadingApproach = state.isLoadingApproach,
+            travelMode = state.travelMode,
+            colorMode = state.preferences.routeColorMode,
+            onSelectTravelMode = viewModel::selectTravelMode,
+            onFlipRoute = {
+                viewModel.flipActiveRoute()
+                Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
+            },
+            onRefreshLocation = {
+                val fallback = locationOverlayRef?.myLocation?.let { GeoPoint(it.latitude, it.longitude) }
+                viewModel.refreshApproachFromLiveLocation(explicitOrigin = state.currentLocation ?: fallback)
+            },
+            onStartNavigation = {
+                val fallback = locationOverlayRef?.myLocation?.let { GeoPoint(it.latitude, it.longitude) }
+                viewModel.refreshApproachFromLiveLocation(explicitOrigin = state.currentLocation ?: fallback)
+                showDirectionsPage = false
+                viewModel.startRouteNavigation()
+            },
+            onStepSelected = { step ->
+                showDirectionsPage = false
+                activeMapView?.controller?.animateTo(OsmGeoPoint(step.point.latitude, step.point.longitude))
+                activeMapView?.controller?.setZoom(17.0)
+                activeMapbox?.move(step.point.latitude, step.point.longitude, 17.0)
+            },
+            onClose = { showDirectionsPage = false },
+        )
+    }
 }
 
 @Composable
@@ -2518,6 +2680,7 @@ fun LiveMapView(
     initialCamera: MapCameraState,
     autoFitRouteId: String?,
     geometry: RouteGeometry?,
+    approachPoints: List<GeoPoint> = emptyList(),
     pinnedRoutes: List<RouteGeometry> = emptyList(),
     recordedPoints: List<GeoPoint>,
     recordedSegmentStarts: List<Int>,
@@ -2917,85 +3080,150 @@ fun LiveMapView(
 
     // Live POIs & Custom-Icon Saved Places Layer
     LaunchedEffect(nearbyPois, savedPlaces, preferences.showMapPlaces, provider, basemapId) {
-        poiOverlayFolder.items.clear()
+        if (isDisposed) return@LaunchedEffect
+        val cleared = runCatching { poiOverlayFolder.items?.clear() != null }.getOrDefault(false)
+        if (!cleared || isDisposed) return@LaunchedEffect
         val isDarkMap = (provider == MapProviderId.OPEN_STREET_MAP && basemapId == "osm_dark") ||
             basemapId == "google_dark" ||
             basemapId == "google_hybrid" ||
             basemapId == "arcgis_hybrid" ||
             basemapId == "arcgis_dark"
 
-        if (preferences.showMapPlaces) {
-            nearbyPois.forEach { poi ->
-                val bitmapKey = "poi:${poi.name}:${poi.group}:$isDarkMap"
-                val bmp = markerBitmaps.get(bitmapKey) ?: createPoiBadgeBitmap(context, poi.name, poi.group, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
+        runCatching {
+            if (preferences.showMapPlaces) {
+                nearbyPois.forEach { poi ->
+                    val bitmapKey = "poi:${poi.name}:${poi.group}:$isDarkMap"
+                    val bmp = markerBitmaps.get(bitmapKey) ?: createPoiBadgeBitmap(context, poi.name, poi.group, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
+                    val marker = Marker(mapView).apply {
+                        position = OsmGeoPoint(poi.latitude, poi.longitude)
+                        icon = BitmapDrawable(context.resources, bmp)
+                        setAnchor(Marker.ANCHOR_CENTER, 0.35f)
+                        setOnMarkerClickListener { _, _ ->
+                            onPoiClicked(poi)
+                            true
+                        }
+                    }
+                    poiOverlayFolder.add(marker)
+                }
+            }
+
+            savedPlaces.forEach { place ->
+                val iconVector = PlaceIcons.resolve(place.iconKey, place.category)
+                val bitmapKey = "saved:$place:$isDarkMap"
+                val bmp = markerBitmaps.get(bitmapKey) ?: createSavedPlaceBadgeBitmap(context, place, iconVector, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
                 val marker = Marker(mapView).apply {
-                    position = OsmGeoPoint(poi.latitude, poi.longitude)
+                    position = OsmGeoPoint(place.latitude, place.longitude)
                     icon = BitmapDrawable(context.resources, bmp)
                     setAnchor(Marker.ANCHOR_CENTER, 0.35f)
                     setOnMarkerClickListener { _, _ ->
-                        onPoiClicked(poi)
+                        onSavedPlaceClicked(place)
                         true
                     }
                 }
                 poiOverlayFolder.add(marker)
             }
-        }
-
-        savedPlaces.forEach { place ->
-            val iconVector = PlaceIcons.resolve(place.iconKey, place.category)
-            val bitmapKey = "saved:$place:$isDarkMap"
-            val bmp = markerBitmaps.get(bitmapKey) ?: createSavedPlaceBadgeBitmap(context, place, iconVector, isDarkMap).also { markerBitmaps.put(bitmapKey, it) }
-            val marker = Marker(mapView).apply {
-                position = OsmGeoPoint(place.latitude, place.longitude)
-                icon = BitmapDrawable(context.resources, bmp)
-                setAnchor(Marker.ANCHOR_CENTER, 0.35f)
-                setOnMarkerClickListener { _, _ ->
-                    onSavedPlaceClicked(place)
-                    true
-                }
-            }
-            poiOverlayFolder.add(marker)
-        }
-        mapView.invalidate()
+            if (!isDisposed) mapView.invalidate()
+        }.onFailure { AppLogger.w("Map", "Skipped POI overlay update during detach", it) }
     }
 
     // Active Route + Persistently Pinned Routes with RouteColorizer & A->B Arrows
     LaunchedEffect(
-        geometry, pinnedRoutes,
+        geometry, approachPoints, pinnedRoutes,
         preferences.routeLineWidth, preferences.routeLineStyle,
         preferences.routeColorMode, preferences.routeLineColor,
         preferences.showStartEndMarkers, preferences.showWaypoints,
         startMarkerDrawable, endMarkerDrawable, waypointMarkerDrawable, parkingMarkerDrawable,
     ) {
-        routeOverlayFolder.items.clear()
-        val density = context.resources.displayMetrics.density
-        val lineWidthPx = preferences.routeLineWidth.dp * density
+        if (isDisposed) return@LaunchedEffect
+        val cleared = runCatching { routeOverlayFolder.items?.clear() != null }.getOrDefault(false)
+        if (!cleared || isDisposed) return@LaunchedEffect
+        runCatching {
+            val density = context.resources.displayMetrics.density
+            val lineWidthPx = preferences.routeLineWidth.dp * density
 
-        // Draw persistently pinned routes first (teal/emerald)
-        pinnedRoutes.forEach { pinned ->
-            val segs = pinned.segments
-            val pts = segs.flatMap { it.points() }
-            if (pts.isNotEmpty()) {
-                segs.forEach { segment ->
-                    val polyline = Polyline(mapView).apply {
-                        outlinePaint.color = android.graphics.Color.parseColor("#00897B")
-                        outlinePaint.strokeWidth = lineWidthPx * 0.9f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                        if (preferences.routeLineStyle == RouteLineStyle.DASHED) {
-                            outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
-                        }
-                        setPoints(segment.points().map { OsmGeoPoint(it.latitude, it.longitude) }.toList())
-                    }
-                    routeOverlayFolder.add(polyline)
+            // Draw dashed blue approach leg (user live location -> route start)
+            if (approachPoints.size >= 2) {
+                val approachLine = Polyline(mapView).apply {
+                    outlinePaint.color = android.graphics.Color.parseColor("#1A73E8")
+                    outlinePaint.strokeWidth = (lineWidthPx * 0.95f).coerceAtLeast(4f * density)
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(18f * density / 2f, 12f * density / 2f), 0f)
+                    setPoints(approachPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
                 }
+                routeOverlayFolder.add(approachLine)
+            }
+
+            // Draw persistently pinned routes first (teal/emerald)
+            pinnedRoutes.forEach { pinned ->
+                val segs = pinned.segments
+                val pts = segs.flatMap { it.points() }
+                if (pts.isNotEmpty()) {
+                    segs.forEach { segment ->
+                        val polyline = Polyline(mapView).apply {
+                            outlinePaint.color = android.graphics.Color.parseColor("#00897B")
+                            outlinePaint.strokeWidth = lineWidthPx * 0.9f
+                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                            if (preferences.routeLineStyle == RouteLineStyle.DASHED) {
+                                outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
+                            }
+                            setPoints(segment.points().map { OsmGeoPoint(it.latitude, it.longitude) }.toList())
+                        }
+                        routeOverlayFolder.add(polyline)
+                    }
+                    if (preferences.showStartEndMarkers) {
+                        val startPt = pts.first()
+                        val endPt = pts.last()
+                        routeOverlayFolder.add(
+                            Marker(mapView).apply {
+                                position = OsmGeoPoint(startPt.latitude, startPt.longitude)
+                                title = "Start"
+                                icon = startMarkerDrawable
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            }
+                        )
+                        routeOverlayFolder.add(
+                            Marker(mapView).apply {
+                                position = OsmGeoPoint(endPt.latitude, endPt.longitude)
+                                title = "Finish"
+                                icon = endMarkerDrawable
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Draw active opened route on top using RouteColorizer modes
+            val activeGeom = geometry
+            val allPoints = activeGeom?.segments.orEmpty().flatMap { it.points().toList() }
+
+            if (activeGeom != null && allPoints.isNotEmpty()) {
+                val coloredRuns = RouteColorizer.colorize(activeGeom, preferences.routeColorMode, preferences.routeLineColor)
+                coloredRuns.forEach { run ->
+                    if (run.points.size >= 2) {
+                        val polyline = Polyline(mapView).apply {
+                            outlinePaint.color = run.argb
+                            outlinePaint.strokeWidth = lineWidthPx
+                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                            if (preferences.routeLineStyle == RouteLineStyle.DASHED) {
+                                outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
+                            }
+                            setPoints(run.points.map { OsmGeoPoint(it.latitude, it.longitude) })
+                        }
+                        routeOverlayFolder.add(polyline)
+                    }
+                }
+
                 if (preferences.showStartEndMarkers) {
-                    val startPt = pts.first()
-                    val endPt = pts.last()
+                    val startPt = allPoints.first()
+                    val endPt = allPoints.last()
                     routeOverlayFolder.add(
                         Marker(mapView).apply {
                             position = OsmGeoPoint(startPt.latitude, startPt.longitude)
-                            title = "Start"
+                            title = "Start (A)"
                             icon = startMarkerDrawable
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         }
@@ -3003,77 +3231,34 @@ fun LiveMapView(
                     routeOverlayFolder.add(
                         Marker(mapView).apply {
                             position = OsmGeoPoint(endPt.latitude, endPt.longitude)
-                            title = "Finish"
+                            title = "Finish (B)"
                             icon = endMarkerDrawable
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         }
                     )
                 }
-            }
-        }
 
-        // Draw active opened route on top using RouteColorizer modes
-        val activeGeom = geometry
-        val allPoints = activeGeom?.segments.orEmpty().flatMap { it.points().toList() }
-
-        if (activeGeom != null && allPoints.isNotEmpty()) {
-            val coloredRuns = RouteColorizer.colorize(activeGeom, preferences.routeColorMode, preferences.routeLineColor)
-            coloredRuns.forEach { run ->
-                if (run.points.size >= 2) {
-                    val polyline = Polyline(mapView).apply {
-                        outlinePaint.color = run.argb
-                        outlinePaint.strokeWidth = lineWidthPx
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                        if (preferences.routeLineStyle == RouteLineStyle.DASHED) {
-                            outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
-                        }
-                        setPoints(run.points.map { OsmGeoPoint(it.latitude, it.longitude) })
+                if (preferences.showWaypoints && activeGeom.waypoints.isNotEmpty()) {
+                    activeGeom.waypoints.forEach { wp ->
+                        routeOverlayFolder.add(
+                            Marker(mapView).apply {
+                                position = OsmGeoPoint(wp.latitude, wp.longitude)
+                                title = wp.name
+                                snippet = wp.description
+                                icon = if (wp.name == "Parked Bike") parkingMarkerDrawable else waypointMarkerDrawable
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            }
+                        )
                     }
-                    routeOverlayFolder.add(polyline)
                 }
             }
-
-            if (preferences.showStartEndMarkers) {
-                val startPt = allPoints.first()
-                val endPt = allPoints.last()
-                routeOverlayFolder.add(
-                    Marker(mapView).apply {
-                        position = OsmGeoPoint(startPt.latitude, startPt.longitude)
-                        title = "Start (A)"
-                        icon = startMarkerDrawable
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    }
-                )
-                routeOverlayFolder.add(
-                    Marker(mapView).apply {
-                        position = OsmGeoPoint(endPt.latitude, endPt.longitude)
-                        title = "Finish (B)"
-                        icon = endMarkerDrawable
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    }
-                )
-            }
-
-            if (preferences.showWaypoints && activeGeom.waypoints.isNotEmpty()) {
-                activeGeom.waypoints.forEach { wp ->
-                    routeOverlayFolder.add(
-                        Marker(mapView).apply {
-                            position = OsmGeoPoint(wp.latitude, wp.longitude)
-                            title = wp.name
-                            snippet = wp.description
-                            icon = if (wp.name == "Parked Bike") parkingMarkerDrawable else waypointMarkerDrawable
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        }
-                    )
-                }
-            }
-        }
-        mapView.invalidate()
+            if (!isDisposed) mapView.invalidate()
+        }.onFailure { AppLogger.w("Map", "Skipped route overlay update during detach", it) }
     }
 
     LaunchedEffect(initialCamera, geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
         provider, basemapId, preferences.routeLineStyle, preferences.routeLineColor) {
+        if (isDisposed) return@LaunchedEffect
         val dm = context.resources.displayMetrics
         val tileDp = if (provider == MapProviderId.GOOGLE_MAPS) 512.0 / dm.density else 256.0
         val heads = if (preferences.routeLineStyle == RouteLineStyle.ARROWS) visibleArrows(
@@ -3081,40 +3266,48 @@ fun LiveMapView(
             geometry, pinnedRoutes, recordedPoints, recordedSegmentStarts,
         ) else emptyList()
         if (isDisposed) return@LaunchedEffect
-        arrowFolder.items.clear()
-        if (heads.isNotEmpty()) {
-            val bitmap = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
-            heads.forEach { head ->
-                arrowFolder.add(Marker(mapView).apply {
-                    position = OsmGeoPoint(head.latitude, head.longitude)
-                    icon = BitmapDrawable(context.resources, bitmap)
-                    // osmdroid draws flat markers with negative mBearing on a rotated canvas.
-                    rotation = -head.bearing.toFloat()
-                    isFlat = true
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    infoWindow = null
-                    setOnMarkerClickListener { _, _ -> false }
-                })
+        val cleared = runCatching { arrowFolder.items?.clear() != null }.getOrDefault(false)
+        if (!cleared || isDisposed) return@LaunchedEffect
+        runCatching {
+            if (heads.isNotEmpty()) {
+                val bitmap = MapMarkerArt.createDirectionArrow(context, preferences.routeLineColor)
+                heads.forEach { head ->
+                    arrowFolder.add(Marker(mapView).apply {
+                        position = OsmGeoPoint(head.latitude, head.longitude)
+                        icon = BitmapDrawable(context.resources, bitmap)
+                        // osmdroid draws flat markers with negative mBearing on a rotated canvas.
+                        rotation = -head.bearing.toFloat()
+                        isFlat = true
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        infoWindow = null
+                        setOnMarkerClickListener { _, _ -> false }
+                    })
+                }
             }
-        }
-        mapView.invalidate()
+            if (!isDisposed) mapView.invalidate()
+        }.onFailure { AppLogger.w("Map", "Skipped arrow overlay update during detach", it) }
     }
 
     // Auto-fit ONLY ONCE when a new route is opened (never resets user camera when switching tabs!)
     LaunchedEffect(geometry, autoFitRouteId, preferences.autoFitRoute) {
+        if (isDisposed) return@LaunchedEffect
         if (autoFitRouteId != null && geometry != null) {
-            if (preferences.autoFitRoute) fitRoute(mapView, geometry)
+            if (preferences.autoFitRoute) runCatching { fitRoute(mapView, geometry) }
             currentAutoFitConsumed(autoFitRouteId)
         }
     }
 
     LaunchedEffect(preferences.showMapPlaces) {
-        currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble)
+        if (isDisposed) return@LaunchedEffect
+        runCatching { currentViewportChanged(mapView.boundingBox, mapView.zoomLevelDouble) }
     }
 
     LaunchedEffect(recordedPoints, recordedSegmentStarts, parkedBike, selectedPlace, startMarkerDrawable, parkingMarkerDrawable) {
-        dynamicOverlayFolder.items.clear()
-        val density = context.resources.displayMetrics.density
+        if (isDisposed) return@LaunchedEffect
+        val cleared = runCatching { dynamicOverlayFolder.items?.clear() != null }.getOrDefault(false)
+        if (!cleared || isDisposed) return@LaunchedEffect
+        runCatching {
+            val density = context.resources.displayMetrics.density
 
         if (recordedPoints.size >= 2) {
             (recordedSegmentStarts + recordedPoints.size).zipWithNext().forEach { (start, end) ->
@@ -3179,7 +3372,8 @@ fun LiveMapView(
             )
         }
 
-        mapView.invalidate()
+        if (!isDisposed) mapView.invalidate()
+        }.onFailure { AppLogger.w("Map", "Skipped dynamic overlay update during detach", it) }
     }
 
     AndroidView(

@@ -28,6 +28,8 @@ import LasTrack.duxtami.app.ui.settings.SettingsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -157,13 +159,30 @@ private fun NavHostController.navigateTopLevel(target: String) {
     if (target == Routes.MAPS && currentRoute == Routes.MAPS_PATTERN) return
     AppLogger.i("Nav", "Tab switch -> $target (from ${currentRoute ?: "none"})")
     runCatching {
+        if (target == Routes.HOME) {
+            val popped = popBackStack(Routes.HOME, inclusive = false)
+            if (!popped) {
+                navigate(Routes.HOME) {
+                    popUpTo(graph.id) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            return
+        }
+        val useSavedState = target != Routes.MAPS && currentRoute != Routes.MAPS_PATTERN
         navigate(target) {
-            popUpTo(graph.findStartDestination().id) { saveState = true }
+            popUpTo(graph.findStartDestination().id) { saveState = useSavedState }
             launchSingleTop = true
-            restoreState = true
+            restoreState = useSavedState
         }
     }.onFailure { err ->
         AppLogger.e("Nav", "Failed navigating to $target", err)
+        runCatching {
+            navigate(target) {
+                popUpTo(graph.id) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
     }
 }
 
@@ -561,7 +580,14 @@ private fun AppNavHost(
     onConsumeSharedPlace: () -> Unit = {},
     onRequestMapTarget: (Double, Double, String?) -> Unit = { _, _, _ -> },
 ) {
-    NavHost(navController = navController, startDestination = Routes.HOME) {
+    NavHost(
+        navController = navController,
+        startDestination = Routes.HOME,
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None },
+    ) {
         composable(Routes.HOME) {
             HomeScreen(
                 onImportClick = onImportClick,

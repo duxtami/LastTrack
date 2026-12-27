@@ -495,8 +495,10 @@ fun MapboxLiveMap(
 
     LaunchedEffect(layers, styleRevision, nearbyPois, savedPlaces, preferences.showMapPlaces, basemapId) {
         val overlays = layers ?: return@LaunchedEffect
-        overlays.places.deleteAll()
-        overlays.actions.clear()
+        runCatching {
+            overlays.places.deleteAll()
+            overlays.actions.clear()
+        }
         val density = context.resources.displayMetrics.density.toDouble()
         val dark = basemapId == "mapbox_dark" || IndependentSatelliteSources.isMapboxSatellite(basemapId)
         if (preferences.showMapPlaces) nearbyPois.forEach { poi ->

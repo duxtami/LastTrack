@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -280,12 +281,30 @@ fun HomeScreen(
                             viewModel.selectFilter(HomeRouteFilter.entries[it])
                         }
                         Box {
-                            FilterChip(
-                                selected = sortOrder != RouteSortOrder.NEWEST,
+                            val isCustomSort = sortOrder != RouteSortOrder.NEWEST
+                            Surface(
                                 onClick = { showSortMenu = true },
                                 shape = CircleShape,
-                                label = { Text(sortOrder.label, maxLines = 1, softWrap = false) },
-                            )
+                                color = if (isCustomSort) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = "Sort routes (${sortOrder.label})",
+                                        tint = if (isCustomSort) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                             DropdownMenu(
                                 expanded = showSortMenu,
                                 onDismissRequest = { showSortMenu = false },

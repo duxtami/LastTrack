@@ -61,6 +61,7 @@ data class MapsUiState(
     val travelMode: RouteTravelMode = RouteTravelMode.BIKE,
     val directionsPlan: RouteDirectionsPlan? = null,
     val navigationProgress: RouteNavigationProgress? = null,
+    val isLoadingApproach: Boolean = false,
     val pinnedRoutes: List<RouteGeometry> = emptyList(),
     val preferences: AppPreferences = AppPreferences(),
     val recordingStatus: RecordingStatus = RecordingStatus.IDLE,
@@ -91,8 +92,13 @@ class MapsViewModel @Inject constructor(
     private val isLoadingPoisState = MutableStateFlow(false)
     private val geometryRevision = MutableStateFlow(0)
     private val travelModeState = MutableStateFlow(RouteTravelMode.BIKE)
+    private val approachPathState = MutableStateFlow<Pair<String, List<GeoPoint>>?>(null)
+    private val isLoadingApproachState = MutableStateFlow(false)
+    private val approachOriginState = MutableStateFlow<GeoPoint?>(null)
     private var poiFetchJob: Job? = null
     private var cameraPersistJob: Job? = null
+    private var approachFetchJob: Job? = null
+    private var lastGeometry: RouteGeometry? = null
 
     // Track last persisted camera so tiny pans never hammer DataStore or re-emit prefs
     private var lastPersistedLat = Double.NaN
@@ -140,16 +146,27 @@ class MapsViewModel @Inject constructor(
         .distinctUntilChanged()
         .flatMapLatest { (id, _) ->
             flow {
-                if (id != null) emit(runCatching { repository.getRoutePoints(id) }.getOrNull())
-                else emit(null)
+                val geom = if (id != null) runCatching { repository.getRoutePoints(id) }.getOrNull() else null
+                lastGeometry = geom
+                emit(geom)
             }.flowOn(Dispatchers.IO)
         }
 
-    // Build directions plan strictly when geometry changes, off the main thread
-    private val directionsPlanFlow: Flow<RouteDirectionsPlan?> = geometryFlow
-        .distinctUntilChanged()
-        .map { geom -> geom?.let { RouteDirectionsEngine.buildPlan(it) } }
-        .flowOn(Dispatchers.Default)
+    // Build directions plan strictly when geometry or live-location approach changes, off the main thread
+    private val directionsPlanFlow: Flow<RouteDirectionsPlan?> = combine(
+        geometryFlow.distinctUntilChanged(),
+        sessionState.activeRouteId,
+        approachOriginState,
+        approachPathState,
+    ) { geom, activeId, origin, approachPair ->
+        if (geom == null) return@combine null
+        val path = approachPair?.takeIf { it.first == activeId }?.second.orEmpty()
+        RouteDirectionsEngine.buildPlan(
+            geometry = geom,
+            userOrigin = origin,
+            approachPath = path,
+        )
+    }.flowOn(Dispatchers.Default)
 
     // Only reload pinned route files from disk when the actual list of pinned IDs or revision changes
     private val pinnedRoutesFlow: Flow<List<RouteGeometry>> = combine(
@@ -326,6 +343,7 @@ class MapsViewModel @Inject constructor(
             nearbyPois = if (base.preferences.showMapPlaces) poi.pois else emptyList(),
             savedPlaces = poi.saved,
             isLoadingPois = poi.loading,
+            isLoadingApproach = isLoadingApproachState.value,
             autoFitPendingRouteId = nav.autoFitRouteId,
             pendingMapTarget = nav.pendingTarget,
             isNavigating = isNavActive,
@@ -338,9 +356,14 @@ class MapsViewModel @Inject constructor(
     fun handleIncomingRoute(routeId: String?, startNavigation: Boolean) {
         if (routeId.isNullOrBlank()) return
         val changed = sessionState.activeRouteId.value != routeId
+        if (changed) {
+            approachPathState.value = null
+            approachOriginState.value = recordingManager.currentLocation.value
+        }
         sessionState.openRoute(routeId, requestAutoFit = changed)
         if (startNavigation) {
             sessionState.startNavigation(routeId)
+            refreshApproachFromLiveLocation()
         }
         viewModelScope.launch {
             preferences.update { if (it.activeRouteId == routeId) it else it.copy(activeRouteId = routeId) }
@@ -356,7 +379,50 @@ class MapsViewModel @Inject constructor(
     }
 
     fun selectTravelMode(mode: RouteTravelMode) {
+        if (travelModeState.value == mode) return
         travelModeState.value = mode
+        if (sessionState.activeRouteId.value != null) {
+            refreshApproachFromLiveLocation()
+        }
+    }
+
+    /**
+     * Computes road-following approach directions from the user's ACTUAL LIVE GPS location
+     * to the start of the active route (with immediate straight-line fallback while fetching or offline).
+     */
+    fun refreshApproachFromLiveLocation(explicitOrigin: GeoPoint? = null) {
+        val routeId = sessionState.activeRouteId.value ?: return
+        val origin = explicitOrigin ?: recordingManager.currentLocation.value
+        if (origin == null) {
+            approachOriginState.value = null
+            approachPathState.value = null
+            isLoadingApproachState.value = false
+            return
+        }
+        approachOriginState.value = origin
+        approachFetchJob?.cancel()
+        approachFetchJob = viewModelScope.launch {
+            val geom = lastGeometry ?: runCatching { repository.getRoutePoints(routeId) }.getOrNull() ?: return@launch
+            val routeStart = geom.segments.firstOrNull()?.points()?.firstOrNull() ?: return@launch
+            val dist = GeoMath.haversineMeters(
+                origin.latitude, origin.longitude,
+                routeStart.latitude, routeStart.longitude,
+            )
+            if (dist <= LasTrack.duxtami.app.core.parser.RouteDirectionsEngine.MIN_APPROACH_DISTANCE_METERS) {
+                approachPathState.value = null
+                isLoadingApproachState.value = false
+                return@launch
+            }
+            isLoadingApproachState.value = true
+            val path = try {
+                ApproachRouteFetcher.fetchApproachPath(origin, routeStart, travelModeState.value)
+            } finally {
+                isLoadingApproachState.value = false
+            }
+            if (sessionState.activeRouteId.value == routeId) {
+                approachPathState.value = routeId to path
+            }
+        }
     }
 
     fun onCameraMoved(lat: Double, lon: Double, zoom: Double, bearing: Double = 0.0, pitch: Double = 0.0) {
@@ -401,6 +467,7 @@ class MapsViewModel @Inject constructor(
         lastSnapIndex = null
         lastWasOffRoute = false
         sessionState.startNavigation(routeId)
+        refreshApproachFromLiveLocation()
     }
 
     fun stopRouteNavigation() {
@@ -415,9 +482,12 @@ class MapsViewModel @Inject constructor(
         lastWasOffRoute = false
         lastLocForBearing = null
         lastMovingBearing = null
+        approachPathState.value = null
         viewModelScope.launch {
             runCatching { repository.reverseRoute(routeId) }
             geometryRevision.value += 1
+            delay(120L)
+            refreshApproachFromLiveLocation()
         }
     }
 

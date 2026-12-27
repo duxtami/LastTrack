@@ -21,10 +21,12 @@ enum class TurnManeuver {
 enum class RouteTravelMode(
     val label: String,
     val speedMetersPerSecond: Double,
+    val osrmProfile: String,
 ) {
-    DRIVE("Drive", 9.72), // ~35 km/h urban/mixed average
-    BIKE("Bike", 4.44),   // ~16 km/h cycling average
-    WALK("Walk", 1.39),   // ~5 km/h walking average
+    BIKE("Bike", 10.56, "driving"),   // ~38 km/h motorbike / two-wheeler
+    DRIVE("Car", 8.89, "driving"),    // ~32 km/h urban/mixed car
+    CYCLE("Cycle", 4.44, "cycling"),  // ~16 km/h bicycle
+    WALK("Walk", 1.39, "foot"),       // ~5 km/h walking
 }
 
 data class RouteDirectionStep(
@@ -38,6 +40,7 @@ data class RouteDirectionStep(
     val bearingDegrees: Double,
     val turnAngleDegrees: Double,
     val elevationMeters: Double? = null,
+    val isApproach: Boolean = false,
 )
 
 data class RouteDirectionsPlan(
@@ -48,7 +51,12 @@ data class RouteDirectionsPlan(
     val totalDistanceMeters: Double,
     val totalElevationGainMeters: Double,
     val recordedDurationSeconds: Long? = null,
+    val approachDistanceMeters: Double = 0.0,
+    val approachPoints: List<GeoPoint> = emptyList(),
 ) {
+    val routeDistanceMeters: Double get() = (totalDistanceMeters - approachDistanceMeters).coerceAtLeast(0.0)
+    val hasApproachLeg: Boolean get() = approachDistanceMeters > 25.0 && approachPoints.size >= 2
+
     fun estimateTotalDurationSeconds(mode: RouteTravelMode): Long {
         if (totalDistanceMeters <= 0.0) return 0L
         return (totalDistanceMeters / mode.speedMetersPerSecond).toLong().coerceAtLeast(1L)
@@ -60,13 +68,15 @@ data class RouteDirectionsPlan(
         return steps == other.steps &&
             points == other.points &&
             totalDistanceMeters == other.totalDistanceMeters &&
-            totalElevationGainMeters == other.totalElevationGainMeters
+            totalElevationGainMeters == other.totalElevationGainMeters &&
+            approachDistanceMeters == other.approachDistanceMeters
     }
 
     override fun hashCode(): Int {
         var result = steps.hashCode()
         result = 31 * result + totalDistanceMeters.hashCode()
         result = 31 * result + totalElevationGainMeters.hashCode()
+        result = 31 * result + approachDistanceMeters.hashCode()
         return result
     }
 }
@@ -96,6 +106,7 @@ data class RouteNavigationProgress(
 
 /**
  * Generates polyline-exact turn-by-turn directions strictly from the user's own route geometry.
+ * Optionally prepends an approach leg from the user's live GPS location to the route start.
  * Uses multi-scale lookahead to suppress GPS jitter spikes, local windowed snapping with
  * heading bias for loop/out-and-back reliability, and hysteresis to prevent off-route flicker.
  */
@@ -109,12 +120,63 @@ object RouteDirectionsEngine {
     private const val ELEVATION_DEADBAND_METERS = 1.5
     private const val LOCAL_SEARCH_BACK = 12
     private const val LOCAL_SEARCH_FORWARD = 80
+    const val MIN_APPROACH_DISTANCE_METERS = 25.0
 
     const val OFF_ROUTE_THRESHOLD_METERS = 45.0
     const val ON_ROUTE_HYSTERESIS_METERS = 30.0
 
-    fun buildPlan(geometry: RouteGeometry): RouteDirectionsPlan {
-        val points = geometry.segments.flatMap { it.points().toList() }
+    fun buildPlan(
+        geometry: RouteGeometry,
+        userOrigin: GeoPoint? = null,
+        approachPath: List<GeoPoint> = emptyList(),
+    ): RouteDirectionsPlan {
+        val routePoints = geometry.segments.flatMap { it.points().toList() }
+        if (routePoints.isEmpty()) {
+            return RouteDirectionsPlan(
+                steps = emptyList(),
+                points = emptyList(),
+                cumulativeDistancesMeters = DoubleArray(0),
+                cumulativeElevationGainMeters = DoubleArray(0),
+                totalDistanceMeters = 0.0,
+                totalElevationGainMeters = 0.0,
+            )
+        }
+
+        // Build optional approach leg from user's live location -> route start
+        val routeStart = routePoints.first()
+        val rawApproach = when {
+            approachPath.size >= 2 -> approachPath
+            userOrigin != null && GeoMath.haversineMeters(
+                userOrigin.latitude, userOrigin.longitude,
+                routeStart.latitude, routeStart.longitude,
+            ) > MIN_APPROACH_DISTANCE_METERS -> listOf(userOrigin, routeStart)
+            else -> emptyList()
+        }
+        val approachLength = if (rawApproach.size >= 2) {
+            var d = 0.0
+            for (i in 1 until rawApproach.size) {
+                d += GeoMath.haversineMeters(
+                    rawApproach[i - 1].latitude, rawApproach[i - 1].longitude,
+                    rawApproach[i].latitude, rawApproach[i].longitude,
+                )
+            }
+            d
+        } else 0.0
+        val useApproach = rawApproach.size >= 2 && approachLength > MIN_APPROACH_DISTANCE_METERS
+        val effectiveApproach = if (useApproach) {
+            // Ensure approach terminates cleanly at routeStart
+            val last = rawApproach.last()
+            if (GeoMath.haversineMeters(last.latitude, last.longitude, routeStart.latitude, routeStart.longitude) > 5.0) {
+                rawApproach + routeStart
+            } else rawApproach
+        } else emptyList()
+        val points = if (useApproach) {
+            effectiveApproach.dropLast(1) + routePoints
+        } else {
+            routePoints
+        }
+        val routeStartIndex = if (useApproach) effectiveApproach.size - 1 else 0
+
         if (points.size < 2) {
             val single = points.firstOrNull()
             val step = single?.let {
@@ -166,16 +228,17 @@ object RouteDirectionsEngine {
         }
         val totalDistance = cumDist.last()
         val totalElevGain = cumElevGain.last()
+        val computedApproachDist = if (useApproach) cumDist[routeStartIndex] else 0.0
 
-        val firstTs = points.firstNotNullOfOrNull { it.timestamp?.takeIf { t -> t > 0L } }
-        val lastTs = points.lastOrNull { (it.timestamp ?: 0L) > 0L }?.timestamp
+        val firstTs = routePoints.firstNotNullOfOrNull { it.timestamp?.takeIf { t -> t > 0L } }
+        val lastTs = routePoints.lastOrNull { (it.timestamp ?: 0L) > 0L }?.timestamp
         val recordedDurationSec = if (firstTs != null && lastTs != null && lastTs > firstTs) {
             ((lastTs - firstTs) / 1000L).takeIf { it in 5L..(48 * 3600L) }
         } else null
 
         val rawSteps = mutableListOf<RouteDirectionStep>()
 
-        // 1. Depart step
+        // 1. Depart step (from live location when approach leg is active, else route start)
         val startLookIdx = advanceByDistance(cumDist, 0, MIN_LOOKAHEAD_METERS)
         val initialBearing = GeoMath.bearingDegrees(
             points[0].latitude, points[0].longitude,
@@ -186,15 +249,44 @@ object RouteDirectionsEngine {
                 index = 0,
                 pointIndex = 0,
                 maneuver = TurnManeuver.DEPART,
-                instruction = "Head ${GeoMath.cardinalDirection(initialBearing)}",
+                instruction = if (useApproach) {
+                    "Head ${GeoMath.cardinalDirection(initialBearing)} toward route start"
+                } else {
+                    "Head ${GeoMath.cardinalDirection(initialBearing)}"
+                },
                 point = points[0],
                 distanceFromStartMeters = 0.0,
                 distanceToNextMeters = 0.0,
                 bearingDegrees = initialBearing,
                 turnAngleDegrees = 0.0,
                 elevationMeters = points[0].elevation,
+                isApproach = useApproach,
             )
         )
+
+        // 1b. Explicit 'Join route start' milestone when approaching from user's live location
+        if (useApproach && routeStartIndex in 1 until points.size - 1) {
+            val joinOutIdx = advanceByDistance(cumDist, routeStartIndex, MIN_LOOKAHEAD_METERS)
+            val joinBearing = GeoMath.bearingDegrees(
+                points[routeStartIndex].latitude, points[routeStartIndex].longitude,
+                points[joinOutIdx].latitude, points[joinOutIdx].longitude,
+            )
+            rawSteps.add(
+                RouteDirectionStep(
+                    index = rawSteps.size,
+                    pointIndex = routeStartIndex,
+                    maneuver = TurnManeuver.WAYPOINT,
+                    instruction = "Start route (head ${GeoMath.cardinalDirection(joinBearing)})",
+                    point = points[routeStartIndex],
+                    distanceFromStartMeters = computedApproachDist,
+                    distanceToNextMeters = 0.0,
+                    bearingDegrees = joinBearing,
+                    turnAngleDegrees = 0.0,
+                    elevationMeters = points[routeStartIndex].elevation,
+                    isApproach = false,
+                )
+            )
+        }
 
         // 2. Scan polyline for genuine direction changes using multi-scale lookback/lookahead
         //    so a single noisy GPS spike doesn't trigger bogus sharp turns.
@@ -203,6 +295,7 @@ object RouteDirectionsEngine {
             val d = cumDist[i]
             if (d - lastStepDist < MIN_TURN_SPACING_METERS) continue
             if (totalDistance - d < 18.0) continue
+            if (useApproach && abs(d - computedApproachDist) < 22.0) continue
 
             val prevIdx = retreatByDistance(cumDist, i, MIN_LOOKAHEAD_METERS)
             val nextIdx = advanceByDistance(cumDist, i, MIN_LOOKAHEAD_METERS)
@@ -280,23 +373,24 @@ object RouteDirectionsEngine {
                     bearingDegrees = apexOutBearing,
                     turnAngleDegrees = apexTurn,
                     elevationMeters = points[apexIdx].elevation,
+                    isApproach = useApproach && apexIdx < routeStartIndex,
                 )
             )
             lastStepDist = apexDist
         }
 
-        // 3. Inject user waypoints matched closely along the route line
+        // 3. Inject user waypoints matched closely along the saved route portion only
         geometry.waypoints.forEach { wp ->
             var bestIdx = -1
             var bestDist = WAYPOINT_MATCH_METERS
-            for (i in points.indices) {
+            for (i in routeStartIndex until points.size) {
                 val dist = GeoMath.haversineMeters(wp.latitude, wp.longitude, points[i].latitude, points[i].longitude)
                 if (dist < bestDist) {
                     bestDist = dist
                     bestIdx = i
                 }
             }
-            if (bestIdx in 1 until points.size - 1) {
+            if (bestIdx in (routeStartIndex + 1) until points.size - 1) {
                 val d = cumDist[bestIdx]
                 val tooClose = rawSteps.any { abs(it.distanceFromStartMeters - d) < 20.0 }
                 if (!tooClose) {
@@ -313,6 +407,7 @@ object RouteDirectionsEngine {
                             bearingDegrees = 0.0,
                             turnAngleDegrees = 0.0,
                             elevationMeters = points[bestIdx].elevation,
+                            isApproach = false,
                         )
                     )
                 }
@@ -338,6 +433,7 @@ object RouteDirectionsEngine {
                 bearingDegrees = endBearing,
                 turnAngleDegrees = 0.0,
                 elevationMeters = lastPt.elevation,
+                isApproach = false,
             )
         )
 
@@ -359,6 +455,8 @@ object RouteDirectionsEngine {
             totalDistanceMeters = totalDistance,
             totalElevationGainMeters = totalElevGain,
             recordedDurationSeconds = recordedDurationSec,
+            approachDistanceMeters = computedApproachDist,
+            approachPoints = effectiveApproach,
         )
     }
 

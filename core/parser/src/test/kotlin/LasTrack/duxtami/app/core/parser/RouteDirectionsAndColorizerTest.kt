@@ -109,8 +109,9 @@ class RouteDirectionsAndColorizerTest {
     @Test fun snapToRouteSupportsHysteresisArrivalAndEtaModes() {
         val plan = RouteDirectionsEngine.buildPlan(buildLShapedRoute())
         assertTrue(plan.totalElevationGainMeters > 15.0)
-        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.WALK) > plan.estimateTotalDurationSeconds(RouteTravelMode.BIKE))
-        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.BIKE) > plan.estimateTotalDurationSeconds(RouteTravelMode.DRIVE))
+        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.WALK) > plan.estimateTotalDurationSeconds(RouteTravelMode.CYCLE))
+        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.CYCLE) > plan.estimateTotalDurationSeconds(RouteTravelMode.DRIVE))
+        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.DRIVE) > plan.estimateTotalDurationSeconds(RouteTravelMode.BIKE))
 
         val startProgress = RouteDirectionsEngine.snapToRoute(28.6100, 77.2090, plan)!!
         assertFalse(startProgress.hasArrived)
@@ -147,5 +148,17 @@ class RouteDirectionsAndColorizerTest {
             wasOffRoute = false,
         )!!
         assertFalse(midOn.isOffRoute)
+    }
+
+    @Test fun directionsWithLiveOriginStartsFromUserLocationAndJoinsRouteStart() {
+        val origin = LasTrack.duxtami.app.core.model.GeoPoint(28.6050, 77.2090)
+        val plan = RouteDirectionsEngine.buildPlan(buildLShapedRoute(), userOrigin = origin)
+        assertTrue(plan.hasApproachLeg)
+        assertTrue(plan.approachDistanceMeters > 400.0)
+        assertTrue(plan.totalDistanceMeters > plan.routeDistanceMeters + 400.0)
+        assertEquals(TurnManeuver.DEPART, plan.steps.first().maneuver)
+        assertTrue(plan.steps.first().isApproach)
+        assertTrue(plan.steps.any { it.instruction.startsWith("Start route") })
+        assertEquals(TurnManeuver.ARRIVE, plan.steps.last().maneuver)
     }
 }
