@@ -45,10 +45,10 @@ data class PlaceRichInfo(
 object PlaceMediaFetcher {
     private const val USER_AGENT = "LastTrack/1.0 (Android; LasTrack.duxtami.app)"
 
-    private val infoCache = object : LinkedHashMap<String, PlaceRichInfo>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PlaceRichInfo>?): Boolean = size > 48
+    private val infoCache = object : LinkedHashMap<String, PlaceRichInfo>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PlaceRichInfo>?): Boolean = size > 32
     }
-    private val bitmapCache = object : android.util.LruCache<String, Bitmap>(20 * 1024 * 1024) {
+    private val bitmapCache = object : android.util.LruCache<String, Bitmap>(10 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
@@ -139,13 +139,24 @@ object PlaceMediaFetcher {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", USER_AGENT)
             }
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return@withContext null
+            val bytes = try {
+                if (conn.responseCode != 200) return@withContext null
+                conn.inputStream.use { it.readBytes() }
+            } finally {
+                runCatching { conn.disconnect() }
             }
-            val bytes = conn.inputStream.use { it.readBytes() }
-            conn.disconnect()
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val maxDim = 960
+            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@withContext null
             bitmapCache.put(url, bmp)
             bmp
         } catch (_: Exception) {

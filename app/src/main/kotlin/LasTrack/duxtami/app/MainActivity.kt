@@ -33,7 +33,7 @@ import javax.inject.Inject
 @HiltViewModel
 class MainViewModel @Inject constructor(
     preferences: PreferencesRepository,
-    mapSessionState: MapSessionState,
+    private val mapSessionState: MapSessionState,
 ) : ViewModel() {
     /** Null until the first DataStore read completes, so the first frame never flashes the wrong theme. */
     val preferences: StateFlow<AppPreferences?> = preferences.preferences
@@ -50,6 +50,10 @@ class MainViewModel @Inject constructor(
 
     fun setSharedPlaceInput(input: String?) {
         _sharedPlaceInput.value = input
+    }
+
+    fun requestMapTarget(latitude: Double, longitude: Double, title: String?) {
+        mapSessionState.requestTargetLocation(latitude, longitude, title)
     }
 
     fun setSharedFileUri(uri: String?) {
@@ -314,6 +318,7 @@ class MainActivity : ComponentActivity() {
                 mapBottomDark = mapBottomDark,
                 sharedPlaceInput = sharedPlace,
                 onConsumeSharedPlace = { mainViewModel.setSharedPlaceInput(null) },
+                onRequestMapTarget = mainViewModel::requestMapTarget,
                 sharedFileUri = sharedFile,
                 onConsumeSharedFile = { mainViewModel.setSharedFileUri(null) },
             )

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -79,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +106,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 object Routes {
@@ -169,6 +173,7 @@ fun LasTrackApp(
     mapBottomDark: Boolean? = null,
     sharedPlaceInput: String? = null,
     onConsumeSharedPlace: () -> Unit = {},
+    onRequestMapTarget: (Double, Double, String?) -> Unit = { _, _, _ -> },
     sharedFileUri: String? = null,
     onConsumeSharedFile: () -> Unit = {},
     importViewModel: ImportViewModel = hiltViewModel(),
@@ -180,10 +185,15 @@ fun LasTrackApp(
 
     var pendingSharedLocation by remember { mutableStateOf<String?>(null) }
     var activePlaceForSavedTab by remember { mutableStateOf<String?>(null) }
+    var activePlaceRequestId by remember { mutableLongStateOf(0L) }
+    var isResolvingMapTarget by remember { mutableStateOf(false) }
+    var sharedLocationError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sharedPlaceInput) {
         if (!sharedPlaceInput.isNullOrBlank()) {
             pendingSharedLocation = sharedPlaceInput
+            isResolvingMapTarget = false
+            sharedLocationError = null
         }
     }
 
@@ -280,7 +290,9 @@ fun LasTrackApp(
                             navController = navController,
                             onImportClick = launchImport,
                             sharedPlaceInput = activePlaceForSavedTab,
+                            sharedPlaceRequestId = activePlaceRequestId,
                             onConsumeSharedPlace = { activePlaceForSavedTab = null },
+                            onRequestMapTarget = onRequestMapTarget,
                         )
                     }
 
@@ -349,7 +361,9 @@ fun LasTrackApp(
                         navController = navController,
                         onImportClick = launchImport,
                         sharedPlaceInput = activePlaceForSavedTab,
+                        sharedPlaceRequestId = activePlaceRequestId,
                         onConsumeSharedPlace = { activePlaceForSavedTab = null },
+                        onRequestMapTarget = onRequestMapTarget,
                     )
                 }
             }
@@ -361,8 +375,11 @@ fun LasTrackApp(
     pendingSharedLocation?.let { input ->
         ModalBottomSheet(
             onDismissRequest = {
-                pendingSharedLocation = null
-                onConsumeSharedPlace()
+                if (!isResolvingMapTarget) {
+                    pendingSharedLocation = null
+                    sharedLocationError = null
+                    onConsumeSharedPlace()
+                }
             },
         ) {
             Column(
@@ -386,20 +403,37 @@ fun LasTrackApp(
                     overflow = TextOverflow.Ellipsis,
                 )
 
+                sharedLocationError?.let { err ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
                 Spacer(Modifier.size(4.dp))
 
                 // 1. Save to Places
                 Surface(
+                    onClick = {
+                        activePlaceRequestId += 1L
+                        activePlaceForSavedTab = input
+                        pendingSharedLocation = null
+                        sharedLocationError = null
+                        onConsumeSharedPlace()
+                        navController.navigateTopLevel(Routes.SAVED)
+                    },
+                    enabled = !isResolvingMapTarget,
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            activePlaceForSavedTab = input
-                            pendingSharedLocation = null
-                            onConsumeSharedPlace()
-                            navController.navigateTopLevel(Routes.SAVED)
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -413,43 +447,95 @@ fun LasTrackApp(
 
                 // 2. View on Map
                 Surface(
+                    onClick = {
+                        val raw = input
+                        sharedLocationError = null
+                        isResolvingMapTarget = true
+                        scope.launch {
+                            try {
+                                val target = withTimeoutOrNull(8_000L) {
+                                    var placeQuery: String? = null
+                                    val parsed = runCatching {
+                                        CoordinateParser.resolveAndParse(raw, onPlaceQuery = { placeQuery = it })
+                                    }.getOrNull()
+                                    if (parsed != null) return@withTimeoutOrNull parsed
+
+                                    val searchFromQuery = placeQuery?.let { q ->
+                                        runCatching {
+                                            LasTrack.duxtami.app.ui.maps.PlaceSearchManager.search(q).firstOrNull()
+                                        }.getOrNull()?.let { r ->
+                                            CoordinateParser.ParsedCoordinates(r.latitude, r.longitude, r.title)
+                                        }
+                                    }
+                                    if (searchFromQuery != null) return@withTimeoutOrNull searchFromQuery
+
+                                    val fallbackParsed = CoordinateParser.parse(raw)
+                                    if (fallbackParsed != null) return@withTimeoutOrNull fallbackParsed
+
+                                    val textHint = raw
+                                        .replace(Regex("""https?://\S+""", RegexOption.IGNORE_CASE), " ")
+                                        .replace(Regex("""shared via google maps""", RegexOption.IGNORE_CASE), " ")
+                                        .trim()
+                                    if (textHint.length >= 2) {
+                                        runCatching {
+                                            LasTrack.duxtami.app.ui.maps.PlaceSearchManager.search(textHint).firstOrNull()
+                                        }.getOrNull()?.let { r ->
+                                            CoordinateParser.ParsedCoordinates(r.latitude, r.longitude, r.title)
+                                        }
+                                    } else null
+                                }
+
+                                if (target != null) {
+                                    val title = target.suggestedName?.takeIf { it.isNotBlank() } ?: "Shared Location"
+                                    AppLogger.i("Nav", "Shared location -> maps ($title)")
+                                    pendingSharedLocation = null
+                                    sharedLocationError = null
+                                    onConsumeSharedPlace()
+                                    onRequestMapTarget(target.latitude, target.longitude, title)
+                                    navController.navigateTopLevel(Routes.MAPS)
+                                } else {
+                                    sharedLocationError = "Could not pinpoint exact coordinates for this link. Try Save to Places to search manually, or check your internet connection."
+                                }
+                            } catch (e: Exception) {
+                                AppLogger.e("Nav", "Failed resolving shared location", e)
+                                sharedLocationError = "Something went wrong while resolving this location. Please try Save to Places."
+                            } finally {
+                                isResolvingMapTarget = false
+                            }
+                        }
+                    },
+                    enabled = !isResolvingMapTarget,
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val raw = input
-                            pendingSharedLocation = null
-                            onConsumeSharedPlace()
-                            scope.launch {
-                                var placeQuery: String? = null
-                                val parsed = CoordinateParser.resolveAndParse(raw, onPlaceQuery = { placeQuery = it })
-                                val target = parsed ?: placeQuery?.let { q ->
-                                    LasTrack.duxtami.app.ui.maps.PlaceSearchManager.search(q).firstOrNull()?.let { r ->
-                                        CoordinateParser.ParsedCoordinates(r.latitude, r.longitude, r.title)
-                                    }
-                                }
-                                if (target != null) {
-                                    val encTitle = URLEncoder.encode(target.suggestedName ?: "Shared Location", "UTF-8")
-                                    AppLogger.i("Nav", "Shared location -> maps")
-                                    navController.navigate("maps?lat=${target.latitude}&lon=${target.longitude}&title=$encTitle") {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = false }
-                                        launchSingleTop = true
-                                        restoreState = false
-                                    }
-                                } else {
-                                    snackbar.showSnackbar("No single pin found. Try Save to Places to search by address, or share coordinates.")
-                                }
-                            }
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = {
-                            Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            if (isResolvingMapTarget) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp,
+                                )
+                            } else {
+                                Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            }
                         },
-                        headlineContent = { Text("View / Inspect on Map", fontWeight = FontWeight.Bold) },
-                        supportingContent = { Text("Pinpoint coordinates directly on the active map") },
+                        headlineContent = {
+                            Text(
+                                if (isResolvingMapTarget) "Finding location…" else "View / Inspect on Map",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                if (isResolvingMapTarget) {
+                                    "Resolving shared link coordinates"
+                                } else {
+                                    "Pinpoint coordinates directly on the active map"
+                                },
+                            )
+                        },
                     )
                 }
             }
@@ -471,7 +557,9 @@ private fun AppNavHost(
     navController: NavHostController,
     onImportClick: () -> Unit,
     sharedPlaceInput: String? = null,
+    sharedPlaceRequestId: Long = 0L,
     onConsumeSharedPlace: () -> Unit = {},
+    onRequestMapTarget: (Double, Double, String?) -> Unit = { _, _, _ -> },
 ) {
     NavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
@@ -508,9 +596,13 @@ private fun AppNavHost(
         ) { entry ->
             val lat = entry.arguments?.getString("lat")?.toDoubleOrNull()
             val lon = entry.arguments?.getString("lon")?.toDoubleOrNull()
-            val routeId = entry.arguments?.getString("routeId")
+            val routeId = entry.arguments?.getString("routeId")?.let {
+                runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+            }
             val startNav = entry.arguments?.getBoolean("navigate") ?: false
-            val title = entry.arguments?.getString("title")
+            val title = entry.arguments?.getString("title")?.let {
+                runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+            }
             MapsScreen(
                 targetLat = lat,
                 targetLon = lon,
@@ -522,17 +614,12 @@ private fun AppNavHost(
         composable(Routes.SAVED) {
             SavedPlacesScreen(
                 onOpenOnMap = { lat, lon, name ->
-                    val encodedTitle = runCatching { java.net.URLEncoder.encode(name, "UTF-8") }.getOrDefault(name)
                     AppLogger.i("Nav", "SavedPlace -> maps ($name)")
-                    navController.navigate("maps?lat=$lat&lon=$lon&title=$encodedTitle") {
-                        popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
-                        }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    onRequestMapTarget(lat, lon, name)
+                    navController.navigateTopLevel(Routes.MAPS)
                 },
                 sharedPlaceInput = sharedPlaceInput,
+                sharedPlaceRequestId = sharedPlaceRequestId,
                 onConsumeSharedPlace = onConsumeSharedPlace,
             )
         }

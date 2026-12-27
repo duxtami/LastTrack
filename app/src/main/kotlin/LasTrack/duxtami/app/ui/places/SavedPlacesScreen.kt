@@ -157,6 +157,7 @@ import kotlin.math.roundToInt
 fun SavedPlacesScreen(
     onOpenOnMap: (lat: Double, lon: Double, name: String) -> Unit,
     sharedPlaceInput: String? = null,
+    sharedPlaceRequestId: Long = 0L,
     onConsumeSharedPlace: () -> Unit = {},
     viewModel: SavedPlacesViewModel = hiltViewModel(),
 ) {
@@ -206,7 +207,7 @@ fun SavedPlacesScreen(
         }
     }
 
-    LaunchedEffect(sharedPlaceInput) {
+    LaunchedEffect(sharedPlaceRequestId, sharedPlaceInput) {
         if (!sharedPlaceInput.isNullOrBlank()) {
             sharedImport = true
             viewModel.setFilter(null)
@@ -279,7 +280,6 @@ fun SavedPlacesScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -290,14 +290,18 @@ fun SavedPlacesScreen(
                     state.availableCategories.map { it.name } + state.availableCustomLabels
                 val selected = filters.indexOfFirst { it.equals(state.selectedFilter, ignoreCase = true) }
                     .takeIf { it >= 0 } ?: labels.indexOf(state.selectedFilter.orEmpty())
-                LastTrackSegments(labels, selected) { index ->
+                LastTrackSegments(
+                    labels = labels,
+                    selected = selected,
+                    modifier = Modifier.weight(1f),
+                ) { index ->
                     viewModel.setFilter(if (index == selected) null else filters[index])
                 }
-                // Pencil button at the end of chips to manage / add / remove filter chips
+                // Pencil button pinned on the right to manage / add / remove filter chips
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(40.dp),
                 ) {
                     IconButton(
                         onClick = { showManageChipsSheet = true },
@@ -306,7 +310,7 @@ fun SavedPlacesScreen(
                         Icon(
                             Icons.Filled.Edit,
                             contentDescription = "Edit filter chips",
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -1305,10 +1309,10 @@ fun PlaceFormBottomSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var activeSection by rememberSaveable { mutableIntStateOf(0) }
-    var name by rememberSaveable { mutableStateOf(initialName.orEmpty()) }
-    var coordinatesInput by rememberSaveable { mutableStateOf(initialCoords.orEmpty()) }
-    var selectedCategory by rememberSaveable { mutableStateOf(initialCategory) }
+    var activeSection by rememberSaveable(initialCoords) { mutableIntStateOf(0) }
+    var name by rememberSaveable(initialCoords, initialName) { mutableStateOf(initialName.orEmpty()) }
+    var coordinatesInput by rememberSaveable(initialCoords) { mutableStateOf(initialCoords.orEmpty()) }
+    var selectedCategory by rememberSaveable(initialCoords, initialCategory) { mutableStateOf(initialCategory) }
     var customLabelInput by rememberSaveable { mutableStateOf(initialCustomLabel.orEmpty()) }
     var isCustomSelected by rememberSaveable { mutableStateOf(!initialCustomLabel.isNullOrBlank()) }
     var selectedIconKey by rememberSaveable { mutableStateOf(initialIconKey) }
@@ -1334,19 +1338,33 @@ fun PlaceFormBottomSheet(
         val raw = initialCoords?.trim().orEmpty()
         if (raw.isNotEmpty() && (raw.contains("://") || CoordinateParser.parse(raw) == null)) {
             isResolvingUrl = true
-            var query: String? = null
-            val parsed = CoordinateParser.resolveAndParse(raw) { query = it }
-            if (coordinatesInput.trim() == raw && parsed != null) {
-                coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
-                if (name.isBlank()) name = parsed.suggestedName.orEmpty()
-            } else if (coordinatesInput.trim() == raw && query != null) {
-                pendingQuery = query
-                coordinatesInput = ""
-                if (name.isBlank()) name = query.orEmpty().substringBefore(',').trim()
-            } else if (coordinatesInput.trim() == raw && parsed == null) {
-                Toast.makeText(context, "Couldn’t identify one pin. Check your connection or paste coordinates.", Toast.LENGTH_LONG).show()
+            try {
+                var query: String? = null
+                val parsed = runCatching { CoordinateParser.resolveAndParse(raw) { query = it } }.getOrNull()
+                    ?: CoordinateParser.parse(raw)
+                if (coordinatesInput.trim() == raw && parsed != null) {
+                    coordinatesInput = "${parsed.latitude}, ${parsed.longitude}"
+                    if (name.isBlank()) name = parsed.suggestedName.orEmpty()
+                } else if (coordinatesInput.trim() == raw && query != null) {
+                    pendingQuery = query
+                    coordinatesInput = ""
+                    if (name.isBlank()) name = query.orEmpty().substringBefore(',').trim()
+                } else if (coordinatesInput.trim() == raw && parsed == null) {
+                    val textHint = raw
+                        .replace(Regex("""https?://\S+""", RegexOption.IGNORE_CASE), " ")
+                        .replace(Regex("""shared via google maps""", RegexOption.IGNORE_CASE), " ")
+                        .trim()
+                    if (textHint.length >= 2) {
+                        pendingQuery = textHint
+                        coordinatesInput = ""
+                        if (name.isBlank()) name = textHint.substringBefore('\n').trim().take(80)
+                    } else {
+                        Toast.makeText(context, "Couldn’t identify one pin. Check your connection or paste coordinates.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } finally {
+                isResolvingUrl = false
             }
-            isResolvingUrl = false
         }
     }
 

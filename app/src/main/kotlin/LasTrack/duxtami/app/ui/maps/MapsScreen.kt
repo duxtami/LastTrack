@@ -186,6 +186,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapEventsReceiver
@@ -309,8 +312,48 @@ fun MapsScreen(
         }
     }
 
+    val pendingTarget = state.pendingMapTarget
+    LaunchedEffect(pendingTarget?.id, activeMapView, activeMapbox) {
+        if (pendingTarget != null) {
+            val tLat = pendingTarget.latitude
+            val tLon = pendingTarget.longitude
+            val tTitle = pendingTarget.title ?: "Selected Location"
+            selectedPlace = SelectedMapPlace(
+                latitude = tLat,
+                longitude = tLon,
+                title = tTitle,
+                address = String.format(Locale.US, "%.5f, %.5f", tLat, tLon),
+                isLoading = true,
+            )
+            activeMapView?.controller?.let { ctrl ->
+                ctrl.animateTo(OsmGeoPoint(tLat, tLon))
+                ctrl.setZoom(17.0)
+            }
+            activeMapbox?.move(tLat, tLon, 17.0)
+            if (activeMapView != null || activeMapbox != null) {
+                viewModel.consumePendingMapTarget(pendingTarget.id)
+            }
+            val details = runCatching { PlaceSearchManager.reverseGeocode(tLat, tLon) }.getOrNull()
+            selectedPlace = SelectedMapPlace(
+                latitude = tLat,
+                longitude = tLon,
+                title = pendingTarget.title ?: details?.name ?: tTitle,
+                address = details?.address ?: String.format(Locale.US, "%.5f, %.5f", tLat, tLon),
+                categoryLabel = details?.categoryLabel,
+                suggestedCategory = details?.suggestedCategory ?: PlaceCategory.FAVORITE,
+                phone = details?.phone,
+                website = details?.website,
+                openingHours = details?.openingHours,
+                cuisine = details?.cuisine,
+                operatorName = details?.operatorName,
+                wheelchair = details?.wheelchair,
+                details = details?.details,
+            )
+        }
+    }
+
     LaunchedEffect(targetLat, targetLon, activeMapView, activeMapbox) {
-        if (targetLat != null && targetLon != null) {
+        if (targetLat != null && targetLon != null && state.pendingMapTarget == null) {
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
                 longitude = targetLon,
@@ -320,24 +363,24 @@ fun MapsScreen(
             )
             activeMapView?.controller?.let { ctrl ->
                 ctrl.animateTo(OsmGeoPoint(targetLat, targetLon))
-                ctrl.setZoom(17.5)
+                ctrl.setZoom(17.0)
             }
-            activeMapbox?.move(targetLat, targetLon, 17.5)
-            val details = PlaceSearchManager.reverseGeocode(targetLat, targetLon)
+            activeMapbox?.move(targetLat, targetLon, 17.0)
+            val details = runCatching { PlaceSearchManager.reverseGeocode(targetLat, targetLon) }.getOrNull()
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
                 longitude = targetLon,
-                title = targetTitle ?: details.name,
-                address = details.address,
-                categoryLabel = details.categoryLabel,
-                suggestedCategory = details.suggestedCategory,
-                phone = details.phone,
-                website = details.website,
-                openingHours = details.openingHours,
-                cuisine = details.cuisine,
-                operatorName = details.operatorName,
-                wheelchair = details.wheelchair,
-                details = details.details,
+                title = targetTitle ?: details?.name ?: "Selected Location",
+                address = details?.address ?: String.format(Locale.US, "%.5f, %.5f", targetLat, targetLon),
+                categoryLabel = details?.categoryLabel,
+                suggestedCategory = details?.suggestedCategory ?: PlaceCategory.FAVORITE,
+                phone = details?.phone,
+                website = details?.website,
+                openingHours = details?.openingHours,
+                cuisine = details?.cuisine,
+                operatorName = details?.operatorName,
+                wheelchair = details?.wheelchair,
+                details = details?.details,
             )
         }
     }
@@ -834,156 +877,35 @@ fun MapsScreen(
                     }
                 }
 
-                // Route-Exact Turn-by-Turn Navigation Banner (strictly follows user's own route polyline!)
+                // Official Google Maps-style Turn-by-Turn Navigation Banner & Route Preview Card
                 val activePlan = state.directionsPlan
                 if (state.isNavigating && activePlan != null) {
-                    val plan = activePlan
-                    val progress = state.navigationProgress
-                    val step = progress?.nextStep ?: plan.steps.firstOrNull()
-                    if (step != null) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (progress?.isOffRoute == true) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                            shadowElevation = 8.dp,
-                            modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (progress?.isOffRoute == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (progress?.isOffRoute == true) Icons.Filled.Warning else maneuverIcon(step.maneuver),
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        val headerText = if (progress?.isOffRoute == true) {
-                                            "Off route · ${Formatters.distance(progress.offRouteDistanceMeters)} ${GeoMath.cardinalDirection(progress.bearingBackToRouteDegrees)}"
-                                        } else if (progress != null) {
-                                            "In ${Formatters.distance(progress.distanceToNextStepMeters)}"
-                                        } else {
-                                            "Route Ready · ${Formatters.distance(plan.totalDistanceMeters)}"
-                                        }
-                                        Text(
-                                            text = headerText,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Text(
-                                            text = step.instruction,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    IconButton(onClick = { showNavStepsSheet = true }, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Filled.List, contentDescription = "Steps")
-                                    }
-                                    IconButton(onClick = {
-                                        viewModel.flipActiveRoute()
-                                        Toast.makeText(context, "Flipped route (A ↔ B)", Toast.LENGTH_SHORT).show()
-                                    }, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Filled.SwapVert, contentDescription = "Flip route")
-                                    }
-                                    IconButton(onClick = viewModel::stopRouteNavigation, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Stop directions")
-                                    }
-                                }
-                                if (progress != null) {
-                                    LinearProgressIndicator(
-                                        progress = { progress.progressFraction },
-                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                                    )
-                                    Text(
-                                        text = "${Formatters.distance(progress.distanceRemainingMeters)} remaining · 100% route-exact",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    GoogleMapsNavBanner(
+                        plan = activePlan,
+                        progress = state.navigationProgress,
+                        onFlipRoute = {
+                            viewModel.flipActiveRoute()
+                            Toast.makeText(context, "Flipped route (A ↔ B)", Toast.LENGTH_SHORT).show()
+                        },
+                        onShowSteps = { showNavStepsSheet = true },
+                    )
                 } else {
-                    // Active Route Banner with Directions, Flip A↔B, Close & Color Legend
                     state.route?.let { route ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shadowElevation = 5.dp,
-                            modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = route.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "${Formatters.distance(route.stats.distanceMeters)} · ${state.preferences.routeColorMode.label}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = viewModel::startRouteNavigation, modifier = Modifier.size(36.dp)) {
-                                            Icon(Icons.Filled.Directions, contentDescription = "Exact Route Directions", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                        IconButton(onClick = {
-                                            viewModel.flipActiveRoute()
-                                            Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
-                                        }, modifier = Modifier.size(36.dp)) {
-                                            Icon(Icons.Filled.SwapVert, contentDescription = "Flip route A ↔ B", tint = MaterialTheme.colorScheme.secondary)
-                                        }
-                                        IconButton(onClick = viewModel::clearActiveRoute, modifier = Modifier.size(36.dp)) {
-                                            Icon(Icons.Filled.Close, contentDescription = "Close route", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                                if (state.preferences.routeColorMode != RouteColorMode.SOLID) {
-                                    val legend = RouteColorizer.legendFor(state.preferences.routeColorMode, state.preferences.routeLineColor)
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(legend.minLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(6.dp)
-                                                .clip(CircleShape)
-                                                .background(Brush.horizontalGradient(legend.gradientArgb.map { Color(it) })),
-                                        )
-                                        Text(legend.maxLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
+                        GoogleMapsRoutePreviewCard(
+                            route = route,
+                            plan = activePlan,
+                            travelMode = state.travelMode,
+                            colorMode = state.preferences.routeColorMode,
+                            routeLineColor = state.preferences.routeLineColor,
+                            onSelectTravelMode = viewModel::selectTravelMode,
+                            onStartNavigation = viewModel::startRouteNavigation,
+                            onShowSteps = { showNavStepsSheet = true },
+                            onFlipRoute = {
+                                viewModel.flipActiveRoute()
+                                Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
+                            },
+                            onCloseRoute = viewModel::clearActiveRoute,
+                        )
                     }
                 }
                 state.parkedBike?.let { bike ->
@@ -1163,9 +1085,14 @@ fun MapsScreen(
                             )
                             richInfo = info
                             isFetchingRich = false
-                            info.photoUrls.take(6).forEach { url ->
-                                PlaceMediaFetcher.loadBitmap(url)?.let { bmp ->
-                                    loadedPhotos[url] = bmp
+                            coroutineScope {
+                                info.photoUrls.take(6).map { url ->
+                                    async {
+                                        val bmp = runCatching { PlaceMediaFetcher.loadBitmap(url) }.getOrNull()
+                                        if (bmp != null) url to bmp else null
+                                    }
+                                }.awaitAll().forEach { pair ->
+                                    if (pair != null) loadedPhotos[pair.first] = pair.second
                                 }
                             }
                         } finally {
@@ -1467,53 +1394,13 @@ fun MapsScreen(
                                     LoadingIndicator(modifier = Modifier.size(28.dp))
                                 }
                             }
-                        } else {
-                            // Clean fallback card when no free photo is available at these coordinates
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .clickable(onClick = openExternalGoogleMaps),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(42.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.Filled.PhotoLibrary,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (placesApiKey.isBlank()) "Photos & reviews in Google Maps" else "No photos found for this spot",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = if (placesApiKey.isBlank()) {
-                                                "Tap to open photos & reviews in Google Maps, or add a Places API key in Settings."
-                                            } else {
-                                                "Tap to view this location directly on Google Maps."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
+                        } else if (placesApiKey.isNotBlank()) {
+                            Text(
+                                text = "No photos available for this location.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
                         }
 
                         // Visible error banner if configured Google Places API key failed
@@ -1782,25 +1669,43 @@ fun MapsScreen(
                                     }
                                 }
                             }
-                        } else if (!isFetchingRich && placesApiKey.isBlank()) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
-                            Text(
-                                text = "See live reviews on Google Maps →",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .padding(horizontal = 20.dp)
-                                    .clickable(onClick = openExternalGoogleMaps),
-                            )
                         }
                     }
                 }
             }
 
+            // --- Active Turn-by-Turn Navigation Footer Bar (Google Maps style) ---
+            val navFooterPlan = state.directionsPlan
+            if (state.isNavigating && navFooterPlan != null && selectedPlace == null) {
+                GoogleMapsNavBottomBar(
+                    plan = navFooterPlan,
+                    progress = state.navigationProgress,
+                    travelMode = state.travelMode,
+                    onShowSteps = { showNavStepsSheet = true },
+                    onRecenter = {
+                        val loc = state.navigationProgress?.let { it.snappedLatitude to it.snappedLongitude }
+                            ?: state.currentLocation?.let { it.latitude to it.longitude }
+                            ?: navFooterPlan.points.firstOrNull()?.let { it.latitude to it.longitude }
+                        if (loc != null) {
+                            activeMapView?.controller?.let { ctrl ->
+                                ctrl.animateTo(OsmGeoPoint(loc.first, loc.second))
+                                ctrl.setZoom(17.0)
+                            }
+                            activeMapbox?.move(loc.first, loc.second, 17.0)
+                        }
+                    },
+                    onStopNavigation = viewModel::stopRouteNavigation,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = recordingInset),
+                )
+            }
+
             // --- Idle Recording FAB ---
             val isRecordingActive = state.recordingStatus != RecordingStatus.IDLE
-            if (!isRecordingActive && selectedPlace == null) {
+            if (!isRecordingActive && selectedPlace == null && !state.isNavigating) {
                 FloatingActionButton(
                     onClick = { checkAndStartRecording() },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -2551,57 +2456,23 @@ fun MapsScreen(
 
     val sheetPlan = state.directionsPlan
     if (showNavStepsSheet && sheetPlan != null) {
-        val plan = sheetPlan
-        ModalBottomSheet(
-            onDismissRequest = { showNavStepsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("Exact Route Directions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    "${plan.steps.size} steps generated strictly from your route polyline",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                plan.steps.forEachIndexed { idx, step ->
-                    Surface(
-                        shape = GroupedItemShapes.forIndex(idx, plan.steps.size),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            activeMapView?.controller?.animateTo(OsmGeoPoint(step.point.latitude, step.point.longitude))
-                            activeMapView?.controller?.setZoom(17.0)
-                            activeMapbox?.move(step.point.latitude, step.point.longitude, 17.0)
-                            showNavStepsSheet = false
-                        },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(maneuverIcon(step.maneuver), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(step.instruction, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "At ${Formatters.distance(step.distanceFromStartMeters)}" +
-                                        if (step.distanceToNextMeters > 0) " · next ${Formatters.distance(step.distanceToNextMeters)}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        GoogleMapsDirectionsStepsSheet(
+            plan = sheetPlan,
+            progress = state.navigationProgress,
+            travelMode = state.travelMode,
+            onSelectTravelMode = viewModel::selectTravelMode,
+            onFlipRoute = {
+                viewModel.flipActiveRoute()
+                Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
+            },
+            onStepSelected = { step ->
+                activeMapView?.controller?.animateTo(OsmGeoPoint(step.point.latitude, step.point.longitude))
+                activeMapView?.controller?.setZoom(17.0)
+                activeMapbox?.move(step.point.latitude, step.point.longitude, 17.0)
+                showNavStepsSheet = false
+            },
+            onDismiss = { showNavStepsSheet = false },
+        )
     }
 }
 
@@ -2715,8 +2586,14 @@ fun LiveMapView(
     val currentProvider by rememberUpdatedState(provider)
     val currentBasemapId by rememberUpdatedState(basemapId)
 
+    val lastBrightnessSampleMs = remember { longArrayOf(0L) }
     val sampleSurfaceBrightness: (MapView) -> Unit = remember(context) {
-        { mv ->
+        sample@{ mv ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastBrightnessSampleMs[0] < 800L) {
+                return@sample
+            }
+            lastBrightnessSampleMs[0] = now
             val fallbackDark = MapTileSources.isDarkBasemap(currentProvider, currentBasemapId)
             val activity = context as? Activity
             if (activity != null &&
@@ -3587,6 +3464,8 @@ class DeviceOrientationListener(
     private val onHeadingChanged: (Float) -> Unit,
 ) : android.hardware.SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+    private val rotationMatrix = FloatArray(9)
+    private val orientation = FloatArray(3)
 
     @Suppress("DEPRECATION")
     private val rotationSensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR)
@@ -3604,9 +3483,7 @@ class DeviceOrientationListener(
 
     override fun onSensorChanged(event: android.hardware.SensorEvent) {
         if (event.sensor.type == android.hardware.Sensor.TYPE_ROTATION_VECTOR) {
-            val rotationMatrix = FloatArray(9)
             android.hardware.SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-            val orientation = FloatArray(3)
             android.hardware.SensorManager.getOrientation(rotationMatrix, orientation)
             val azimuthDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
             val heading = (azimuthDeg + 360f) % 360f

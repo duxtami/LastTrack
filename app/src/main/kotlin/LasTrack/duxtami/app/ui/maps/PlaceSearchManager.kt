@@ -107,12 +107,12 @@ object PlaceSearchManager {
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
             }
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return emptyList()
+            val response = try {
+                if (conn.responseCode != 200) return emptyList()
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                runCatching { conn.disconnect() }
             }
-            val response = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
 
             val features = JSONObject(response).optJSONArray("features") ?: return emptyList()
             val list = mutableListOf<PlaceSearchResult>()
@@ -172,12 +172,12 @@ object PlaceSearchManager {
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept-Language", "en")
             }
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return emptyList()
+            val response = try {
+                if (conn.responseCode != 200) return emptyList()
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                runCatching { conn.disconnect() }
             }
-            val response = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
 
             val array = JSONArray(response)
             val list = mutableListOf<PlaceSearchResult>()

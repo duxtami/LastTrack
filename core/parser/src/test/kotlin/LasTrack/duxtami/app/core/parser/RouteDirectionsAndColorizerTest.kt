@@ -105,4 +105,47 @@ class RouteDirectionsAndColorizerTest {
         val restored = RouteBinaryCodec.read(bytes.toByteArray().inputStream())
         assertEquals(geometry.waypoints + parking, restored.waypoints)
     }
+
+    @Test fun snapToRouteSupportsHysteresisArrivalAndEtaModes() {
+        val plan = RouteDirectionsEngine.buildPlan(buildLShapedRoute())
+        assertTrue(plan.totalElevationGainMeters > 15.0)
+        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.WALK) > plan.estimateTotalDurationSeconds(RouteTravelMode.BIKE))
+        assertTrue(plan.estimateTotalDurationSeconds(RouteTravelMode.BIKE) > plan.estimateTotalDurationSeconds(RouteTravelMode.DRIVE))
+
+        val startProgress = RouteDirectionsEngine.snapToRoute(28.6100, 77.2090, plan)!!
+        assertFalse(startProgress.hasArrived)
+        assertFalse(startProgress.isOffRoute)
+
+        // Near destination -> arrived
+        val endProgress = RouteDirectionsEngine.snapToRoute(
+            userLat = 28.6110,
+            userLon = 77.2102,
+            plan = plan,
+            previousPointIndex = plan.points.lastIndex - 2,
+            userBearingDegrees = 90.0,
+            wasOffRoute = false,
+        )!!
+        assertTrue(endProgress.hasArrived)
+        assertEquals(0L, endProgress.estimateRemainingSeconds(RouteTravelMode.BIKE))
+
+        // Hysteresis keeps off-route sticky at 35m (between 30m ON_ROUTE_HYSTERESIS_METERS and 45m OFF_ROUTE_THRESHOLD_METERS)
+        val midOff = RouteDirectionsEngine.snapToRoute(
+            userLat = 28.6105,
+            userLon = 77.20936, // ~35m east of vertical leg
+            plan = plan,
+            previousPointIndex = 1,
+            userBearingDegrees = 0.0,
+            wasOffRoute = true,
+        )!!
+        assertTrue(midOff.isOffRoute)
+        val midOn = RouteDirectionsEngine.snapToRoute(
+            userLat = 28.6105,
+            userLon = 77.20936,
+            plan = plan,
+            previousPointIndex = 1,
+            userBearingDegrees = 0.0,
+            wasOffRoute = false,
+        )!!
+        assertFalse(midOn.isOffRoute)
+    }
 }

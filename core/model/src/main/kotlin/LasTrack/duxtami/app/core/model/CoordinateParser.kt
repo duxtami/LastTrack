@@ -105,7 +105,7 @@ object CoordinateParser {
         try {
             val links = url.findAll(text).take(2).toList()
             if (links.isNotEmpty()) {
-                val link = links.singleOrNull()?.value ?: return null
+                val link = links.singleOrNull()?.value?.trimEnd('.', ',', ';', ')', ']') ?: return null
                 val hint = text.replace(link, "").trim().lineSequence().firstOrNull()
                 var uri = URI(link)
                 val visited = mutableSetOf<URI>()
@@ -145,11 +145,12 @@ object CoordinateParser {
     suspend fun resolveAndParse(input: String, onPlaceQuery: (String) -> Unit = {}): ParsedCoordinates? =
         withContext(Dispatchers.IO) {
             resolve(input, onPlaceQuery = onPlaceQuery) { uri ->
-                val connection = uri.toURL().openConnection() as HttpURLConnection
+                val connection = runCatching { uri.toURL().openConnection() as HttpURLConnection }.getOrNull()
+                    ?: return@resolve null
                 try {
                     connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 4000
-                    connection.readTimeout = 4000
+                    connection.connectTimeout = 5000
+                    connection.readTimeout = 5000
                     connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) LastTrack/1.0")
                     val code = connection.responseCode
                     if (code in listOf(301, 302, 303, 307, 308)) {
@@ -166,8 +167,10 @@ object CoordinateParser {
                                 .takeIf { it.isNotBlank() }
                         }
                     } else null
+                } catch (_: Exception) {
+                    null
                 } finally {
-                    connection.disconnect()
+                    runCatching { connection.disconnect() }
                 }
             }
         }

@@ -209,12 +209,13 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
 @Composable
 private fun FormatChips(selected: SourceFormat?, onSelect: (SourceFormat?) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         LastTrackSegments(
-            listOf(stringResource(R.string.filter_all)) + SourceFormat.entries.map { it.displayName },
-            selected?.let { it.ordinal + 1 } ?: 0,
+            labels = listOf(stringResource(R.string.filter_all)) + SourceFormat.entries.map { it.displayName },
+            selected = selected?.let { it.ordinal + 1 } ?: 0,
+            modifier = Modifier.weight(1f),
         ) { onSelect(SourceFormat.entries.getOrNull(it - 1)) }
     }
 }

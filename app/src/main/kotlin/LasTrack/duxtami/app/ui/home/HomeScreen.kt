@@ -268,12 +268,15 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LastTrackSegments(HomeRouteFilter.entries.map { it.label }, selectedFilter.ordinal) {
+                        LastTrackSegments(
+                            labels = HomeRouteFilter.entries.map { it.label },
+                            selected = selectedFilter.ordinal,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             viewModel.selectFilter(HomeRouteFilter.entries[it])
                         }
                         Box {
@@ -281,7 +284,7 @@ fun HomeScreen(
                                 selected = sortOrder != RouteSortOrder.NEWEST,
                                 onClick = { showSortMenu = true },
                                 shape = CircleShape,
-                                label = { Text("Sort: ${sortOrder.label}", maxLines = 1) },
+                                label = { Text(sortOrder.label, maxLines = 1, softWrap = false) },
                             )
                             DropdownMenu(
                                 expanded = showSortMenu,
