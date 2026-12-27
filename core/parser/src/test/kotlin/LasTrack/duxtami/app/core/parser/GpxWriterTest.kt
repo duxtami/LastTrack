@@ -35,12 +35,9 @@ class GpxWriterTest {
         assertTrue(gpx.contains("<ele>216.0</ele>"))
         assertTrue(gpx.contains("<desc>Saved from test</desc>"))
 
-        val parsed = gpxParser().parse(
-            input = ByteArrayInputStream(gpx.toByteArray(Charsets.UTF_8)),
-            sourceName = "test.gpx",
-        )
+        val parsed = gpxParser().parse(ByteArrayInputStream(gpx.toByteArray(Charsets.UTF_8)))
         assertEquals("Morning Ride & <Cafe>", parsed.name)
-        assertEquals("Saved from test", parsed.metadata.description)
+        assertEquals("Saved from test", parsed.description)
         assertEquals(2, parsed.segments.size)
         assertEquals(1, parsed.waypoints.size)
         assertEquals(216.0, parsed.waypoints.first().elevation ?: 0.0, 0.01)
