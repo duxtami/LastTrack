@@ -139,7 +139,7 @@ class MapsViewModel @Inject constructor(
     private val routeFlow: Flow<RouteSummary?> = sessionState.activeRouteId
         .flatMapLatest { id -> id?.let { repository.observeRoute(it) } ?: flowOf(null) }
 
-    private val geometryFlow: Flow<RouteGeometry?> = combine(
+    private val loadedGeometryFlow: Flow<Pair<String?, RouteGeometry?>> = combine(
         sessionState.activeRouteId,
         geometryRevision,
     ) { id, rev -> id to rev }
@@ -148,9 +148,11 @@ class MapsViewModel @Inject constructor(
             flow {
                 val geom = if (id != null) runCatching { repository.getRoutePoints(id) }.getOrNull() else null
                 lastGeometry = geom
-                emit(geom)
+                emit(id to geom)
             }.flowOn(Dispatchers.IO)
         }
+
+    private val geometryFlow: Flow<RouteGeometry?> = loadedGeometryFlow.map { it.second }
 
     // Build directions plan strictly when geometry or live-location approach changes, off the main thread
     private val directionsPlanFlow: Flow<RouteDirectionsPlan?> = combine(
@@ -217,10 +219,11 @@ class MapsViewModel @Inject constructor(
     private val baseMapFlow = combine(
         preferences.preferences,
         routeFlow,
-        geometryFlow,
+        loadedGeometryFlow,
         directionsPlanFlow,
         pinnedRoutesFlow,
-    ) { prefs, route, geometry, plan, pinned ->
+    ) { prefs, route, geometryRecord, plan, pinned ->
+        val geometry = geometryRecord.second.takeIf { geometryRecord.first == route?.id }
         val provider: MapProvider? = registry.get(prefs.mapProvider)
         val activeBasemapId = prefs.basemapFor(prefs.mapProvider)
         MapsUiState(

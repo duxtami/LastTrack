@@ -73,11 +73,17 @@ jobs:
             "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk
           fi
 
+      - name: Create APK checksum
+        working-directory: app/build/outputs/apk/release
+        run: sha256sum *.apk > SHA256SUMS.txt
+
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LastTrack-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 

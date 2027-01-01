@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -113,6 +115,7 @@ fun HomeScreen(
     onOpenRoute: (String) -> Unit,
     onOpenRoutes: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
+    onOpenTrains: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     initialSearch: Boolean = false,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -265,6 +268,26 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+                if (onOpenTrains != null && !searchActive) {
+                    item(key = "trains") {
+                        Surface(
+                            onClick = onOpenTrains,
+                            shape = GroupedItemShapes.Single,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            ListItem(
+                                headlineContent = { Text("Trains", fontWeight = FontWeight.SemiBold) },
+                                supportingContent = { Text("Find a train and follow its journey") },
+                                leadingContent = {
+                                    Icon(Icons.Filled.Train, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                },
+                                trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            )
+                        }
+                    }
+                }
                 item {
                     Row(
                         modifier = Modifier

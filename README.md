@@ -105,7 +105,25 @@ Shared Google Maps links resolve coordinates and can be inspected on the selecte
 
 ## Intentionally postponed
 
-Offline region downloads, route editing, elevation charts, format conversion on export, and cloud sync.
+Offline region downloads, route editing, format conversion on export, and cloud sync.
+
+## Journey replay and trains
+
+Open a saved route and choose **Replay**, or use the play control on the map. Journey replay uses
+the native Mapbox renderer with overhead, follow and orbit cameras, a seekable timeline, playback
+speed controls and navigation, train, car, cycle and walking markers. Recorded timestamps preserve
+the original timing when valid; routes without usable timing play as a visualization. Disconnected
+track segments stay separate. Playback pauses while the app is in the background and does not
+record a new GPS track. Mapbox needs your own public token in **Settings → Mapbox & Studio**.
+The existing elevation profile remains available in route details.
+
+Choose **Trains** on Home to search Indian trains and inspect their stops and running information.
+Select the date the train left its origin station, including for overnight journeys. Reported and
+estimated information is labelled separately; refresh is user initiated and a missing report is
+never treated as a confirmed position. Train information is provided by [Loko](https://loko.devh.in/)
+under its [API terms](https://loko.devh.in/terms), with visible attribution on the train screens.
+Third-party running information may be delayed or unavailable; confirm travel changes with the
+railway.
 
 ## Satellite imagery
 OpenStreetMap does not supply satellite photos. Its independent Satellite / Aerial view uses [EOX Sentinel-2 cloudless 2024](https://maps.eox.at/) for regional context through zoom 13 (10 m mosaic, non-commercial use). At zoom 14–19 it shows [OpenAerialMap contributor imagery](https://docs.imagery.hotosm.org/usage/using-imagery/) over [OpenStreetMap streets](https://www.openstreetmap.org/copyright). High-resolution coverage is local. Where OpenAerialMap has no imagery, the attributed street map remains visible. Hybrid adds EOX labels through z14. The provider stays selected. No keys are borrowed from another provider.
@@ -123,6 +141,7 @@ Parking uses existing Places rows and explicit parking marks made while recordin
 Open **Settings → Mapbox & Studio** and enter your own public `pk.` access token.
 Optionally enter a published `mapbox://styles/username/style-id` URI and select the Studio basemap.
 The 3D control uses native camera pitch, DEM terrain and buildings with the Mapbox renderer.
+Terrain also works with the native Satellite and Satellite Streets styles when 3D is enabled.
 Standard, Dark, Outdoors, Satellite and Satellite Streets styles are included. Mapbox requires network access
 and a valid account token; it is not silently replaced with raster tiles when disconnected.
 

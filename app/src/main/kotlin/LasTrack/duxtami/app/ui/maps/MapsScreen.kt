@@ -118,6 +118,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -161,6 +162,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -263,6 +265,7 @@ data class SelectedMapPlace(
     val wheelchair: String? = null,
     val isLoading: Boolean = false,
     val details: String? = null,
+    val trainData: Boolean = false,
 )
 
 @Composable
@@ -272,6 +275,8 @@ fun MapsScreen(
     targetTitle: String? = null,
     initialRouteId: String? = null,
     startNavigation: Boolean = false,
+    startReplay: Boolean = false,
+    trainDataAttribution: Boolean = false,
     viewModel: MapsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -281,6 +286,7 @@ fun MapsScreen(
     val glassConfig = LocalGlassEffectConfig.current
     val useGlassPills = isGlassNav && isGlassAllowed()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val mapboxToken = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
 
     var showProviders by remember { mutableStateOf(false) }
     var showNavStepsSheet by remember { mutableStateOf(false) }
@@ -288,6 +294,10 @@ fun MapsScreen(
     var activeMapView by remember { mutableStateOf<MapView?>(null) }
     var activeMapbox by remember { mutableStateOf<MapboxController?>(null) }
     var showMapboxSetup by remember { mutableStateOf(false) }
+    val replay = rememberJourneyReplayState()
+    val replayTimeline = rememberRouteReplayTimeline(state.routeGeometry)
+    var pendingReplay by rememberSaveable(initialRouteId, startReplay) { mutableStateOf(startReplay) }
+    var pendingReplayRouteId by rememberSaveable(initialRouteId) { mutableStateOf(initialRouteId) }
     var locationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
 
     var showSaveSheet by remember { mutableStateOf(false) }
@@ -302,6 +312,55 @@ fun MapsScreen(
     var showSearchDialog by remember { mutableStateOf(false) }
     var placeSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectedPlace by remember { mutableStateOf<SelectedMapPlace?>(null) }
+
+    fun requestReplay() {
+        if (replayTimeline == null || state.recordingStatus != RecordingStatus.IDLE) return
+        val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
+        pendingReplayRouteId = state.route?.id
+        pendingReplay = true
+        if (!MapboxRequests.validToken(token)) {
+            showMapboxSetup = true
+            return
+        }
+        if (state.selected != MapProviderId.MAPBOX) viewModel.selectProvider(MapProviderId.MAPBOX)
+    }
+
+    LaunchedEffect(pendingReplay, pendingReplayRouteId, replayTimeline, state.route?.id, state.selected, state.preferences.mapboxAccessToken, state.recordingStatus, state.isNavigating) {
+        if (!pendingReplay || replayTimeline == null) return@LaunchedEffect
+        if (pendingReplayRouteId != null && state.route?.id != pendingReplayRouteId) return@LaunchedEffect
+        if (state.recordingStatus != RecordingStatus.IDLE) {
+            pendingReplay = false
+            Toast.makeText(context, "Finish recording before replaying a journey", Toast.LENGTH_SHORT).show()
+            return@LaunchedEffect
+        }
+        val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
+        if (!MapboxRequests.validToken(token)) {
+            showMapboxSetup = true
+            return@LaunchedEffect
+        }
+        if (state.selected != MapProviderId.MAPBOX) {
+            viewModel.selectProvider(MapProviderId.MAPBOX)
+            return@LaunchedEffect
+        }
+        if (state.isNavigating) {
+            viewModel.stopRouteNavigation()
+            return@LaunchedEffect
+        }
+        selectedPlace = null
+        showDirectionsPage = false
+        state.pendingMapTarget?.id?.let(viewModel::consumePendingMapTarget)
+        state.route?.id?.let(viewModel::consumeAutoFit)
+        replay.open(replayTimeline)
+        pendingReplay = false
+    }
+
+    LaunchedEffect(replayTimeline, state.selected, mapboxToken, state.selectedAvailability, state.recordingStatus, state.isNavigating) {
+        if (replay.isActive && (replay.timeline !== replayTimeline || state.selected != MapProviderId.MAPBOX ||
+                !MapboxRequests.validToken(mapboxToken) || state.selectedAvailability !is MapAvailability.Ready ||
+                state.recordingStatus != RecordingStatus.IDLE || state.isNavigating)) {
+            replay.close()
+        }
+    }
 
     // Seed adaptive glass contrast immediately from active basemap style
     val basemapIsDark = MapTileSources.isDarkBasemap(state.selected, state.basemap?.id)
@@ -320,6 +379,7 @@ fun MapsScreen(
 
     val pendingTarget = state.pendingMapTarget
     LaunchedEffect(pendingTarget?.id, activeMapView, activeMapbox) {
+        if (replay.isActive) return@LaunchedEffect
         if (pendingTarget != null) {
             val tLat = pendingTarget.latitude
             val tLon = pendingTarget.longitude
@@ -340,6 +400,7 @@ fun MapsScreen(
                 viewModel.consumePendingMapTarget(pendingTarget.id)
             }
             val details = runCatching { PlaceSearchManager.reverseGeocode(tLat, tLon) }.getOrNull()
+            if (replay.isActive) return@LaunchedEffect
             selectedPlace = SelectedMapPlace(
                 latitude = tLat,
                 longitude = tLon,
@@ -359,20 +420,25 @@ fun MapsScreen(
     }
 
     LaunchedEffect(targetLat, targetLon, activeMapView, activeMapbox) {
+        if (replay.isActive) return@LaunchedEffect
         if (targetLat != null && targetLon != null && state.pendingMapTarget == null) {
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
                 longitude = targetLon,
                 title = targetTitle ?: "Selected Location",
                 address = String.format(Locale.US, "%.5f, %.5f", targetLat, targetLon),
-                isLoading = true,
+                isLoading = !trainDataAttribution,
+                categoryLabel = if (trainDataAttribution) "Railway journey" else null,
+                trainData = trainDataAttribution,
             )
             activeMapView?.controller?.let { ctrl ->
                 ctrl.animateTo(OsmGeoPoint(targetLat, targetLon))
                 ctrl.setZoom(17.0)
             }
             activeMapbox?.move(targetLat, targetLon, 17.0)
+            if (trainDataAttribution) return@LaunchedEffect
             val details = runCatching { PlaceSearchManager.reverseGeocode(targetLat, targetLon) }.getOrNull()
+            if (replay.isActive) return@LaunchedEffect
             selectedPlace = SelectedMapPlace(
                 latitude = targetLat,
                 longitude = targetLon,
@@ -391,8 +457,9 @@ fun MapsScreen(
         }
     }
 
-    BackHandler(enabled = showDirectionsPage || state.isNavigating || state.route != null || selectedPlace != null) {
+    BackHandler(enabled = replay.isActive || showDirectionsPage || state.isNavigating || state.route != null || selectedPlace != null) {
         when {
+            replay.isActive -> replay.close()
             showDirectionsPage -> showDirectionsPage = false
             selectedPlace != null -> selectedPlace = null
             state.isNavigating -> viewModel.stopRouteNavigation()
@@ -536,7 +603,18 @@ fun MapsScreen(
     }
 
     if (showMapboxSetup) {
-        MapboxSetupDialog(state.preferences, viewModel::configureMapbox) { showMapboxSetup = false }
+        var submitted by remember { mutableStateOf(false) }
+        MapboxSetupDialog(
+            state.preferences,
+            onSave = { token, style ->
+                submitted = true
+                viewModel.configureMapbox(token, style)
+            },
+            onDismiss = {
+                showMapboxSetup = false
+                if (!submitted) pendingReplay = false
+            },
+        )
     }
     LaunchedEffect(state.selected) {
         if (state.selected == MapProviderId.MAPBOX) {
@@ -583,6 +661,9 @@ fun MapsScreen(
                         savedPlaces = state.savedPlaces,
                         selectedPlace = selectedPlace,
                         preferences = state.preferences,
+                        replaySample = replay.sample,
+                        replayCameraMode = replay.cameraMode,
+                        replayVehicle = replay.vehicle,
                         onCreated = { activeMapbox = it },
                         onSetup = { showMapboxSetup = true },
                         onSwitchFallbackProvider = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) },
@@ -600,7 +681,10 @@ fun MapsScreen(
                             selectedPlace = SelectedMapPlace(place.latitude, place.longitude, place.name,
                                 place.description.orEmpty(), place.displayCategory, place.category)
                         },
-                        onMapClicked = ::inspectCoordinate,
+                        onMapClicked = { latitude, longitude ->
+                            replay.close()
+                            inspectCoordinate(latitude, longitude)
+                        },
                     )
                 }
             } else {
@@ -948,6 +1032,7 @@ fun MapsScreen(
             val expanded = state.recordingStatus != RecordingStatus.IDLE && !state.isRecordingMinimized
             val bottomControls = if (expanded) dashboardHeight + 8.dp else 72.dp
             // --- Right Map Controls ---
+            if (!replay.isActive) {
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -1003,6 +1088,15 @@ fun MapsScreen(
                 }
 
                 if (state.routeGeometry != null) {
+                    if (!replay.isActive && state.recordingStatus == RecordingStatus.IDLE && !state.isNavigating) {
+                        SmallFloatingActionButton(
+                            onClick = ::requestReplay,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Replay journey")
+                        }
+                    }
                     FloatingActionButton(
                         onClick = { activeMapView?.let { map -> fitRoute(map, state.routeGeometry) }; activeMapbox?.fit(state.routeGeometry) },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1029,6 +1123,7 @@ fun MapsScreen(
                     Icon(Icons.Filled.Remove, contentDescription = "Zoom Out")
                 }
             }
+            }
 
             // --- Slide-up Google-Maps-Style Place Details Bottom Sheet ---
             selectedPlace?.let { place ->
@@ -1041,6 +1136,7 @@ fun MapsScreen(
                     state.preferences.googlePlacesApiKey.ifBlank { context.getString(R.string.google_places_api_key) }.trim()
                 }
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                val placeUriHandler = LocalUriHandler.current
                 var richInfo by remember(place.latitude, place.longitude, place.title, placesApiKey) {
                     mutableStateOf<PlaceRichInfo?>(null)
                 }
@@ -1053,6 +1149,10 @@ fun MapsScreen(
                 var showAllHours by remember(place.latitude, place.longitude, place.title) { mutableStateOf(false) }
 
                 LaunchedEffect(place.latitude, place.longitude, place.title, place.isLoading, placesApiKey) {
+                    if (place.trainData) {
+                        isFetchingRich = false
+                        return@LaunchedEffect
+                    }
                     if (!place.isLoading) {
                         isFetchingRich = true
                         try {
@@ -1168,6 +1268,11 @@ fun MapsScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (place.trainData) {
+                                    TextButton(onClick = { runCatching { placeUriHandler.openUri("https://loko.devh.in") } }) {
+                                        Text("Train data by Loko")
+                                    }
+                                }
 
                                 // Google Places live rating, review count, price & open status
                                 val ratingVal = richInfo?.rating
@@ -1684,7 +1789,7 @@ fun MapsScreen(
 
             // --- Idle Recording FAB ---
             val isRecordingActive = state.recordingStatus != RecordingStatus.IDLE
-            if (!isRecordingActive && selectedPlace == null && !state.isNavigating) {
+            if (!isRecordingActive && selectedPlace == null && !state.isNavigating && !replay.isActive) {
                 FloatingActionButton(
                     onClick = { checkAndStartRecording() },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1704,6 +1809,30 @@ fun MapsScreen(
                         modifier = Modifier.size(26.dp),
                     )
                 }
+            }
+
+            if (replay.isActive) {
+                JourneyReplayControls(
+                    isPlaying = replay.isPlaying,
+                    progress = replay.progress,
+                    speed = replay.speed,
+                    elapsedMillis = replay.elapsedMillis,
+                    durationMillis = replay.durationMillis,
+                    cameraMode = replay.cameraMode,
+                    vehicle = replay.vehicle,
+                    onPlayPause = replay::togglePlayback,
+                    onSeek = replay::seek,
+                    onSpeedChange = replay::setPlaybackSpeed,
+                    onCameraModeChange = { replay.cameraMode = it },
+                    onVehicleChange = { replay.vehicle = it },
+                    onClose = replay::close,
+                    recordedTiming = replay.timeline?.hasRecordedTiming == true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = recordingInset),
+                )
             }
 
             // --- Redesigned Professional Live Recording Dashboard (with Minimize-to-Bubble!) ---

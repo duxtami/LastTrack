@@ -25,6 +25,7 @@ import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.maps.MapsScreen
 import LasTrack.duxtami.app.ui.places.SavedPlacesScreen
 import LasTrack.duxtami.app.ui.settings.SettingsScreen
+import LasTrack.duxtami.app.ui.trains.TrainsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -116,16 +117,19 @@ object Routes {
     const val HOME = "home"
     const val ROUTES_PATTERN = "routes?search={search}"
     const val ROUTES = "routes"
-    const val MAPS_PATTERN = "maps?routeId={routeId}&lat={lat}&lon={lon}&title={title}&navigate={navigate}"
+    const val MAPS_PATTERN = "maps?routeId={routeId}&lat={lat}&lon={lon}&title={title}&navigate={navigate}&replay={replay}&source={source}"
     const val MAPS = "maps"
     const val SAVED = "saved"
     const val SETTINGS = "settings"
+    const val TRAINS = "trains"
     const val DETAILS_PATTERN = "details/{routeId}"
 
     fun details(id: String) = "details/${java.net.URLEncoder.encode(id, "UTF-8")}"
-    fun mapsFor(id: String, startNavigation: Boolean = false) =
-        "maps?routeId=${java.net.URLEncoder.encode(id, "UTF-8")}&navigate=$startNavigation"
+    fun mapsFor(id: String, startNavigation: Boolean = false, replay: Boolean = false) =
+        "maps?routeId=${java.net.URLEncoder.encode(id, "UTF-8")}&navigate=$startNavigation&replay=$replay"
     fun routesSearch() = "routes?search=true"
+    fun trainPoint(latitude: Double, longitude: Double, title: String) =
+        "maps?lat=$latitude&lon=$longitude&title=${URLEncoder.encode(title, "UTF-8")}&source=loko"
 }
 
 private data class TopLevel(
@@ -595,6 +599,7 @@ private fun AppNavHost(
                 onOpenRoute = { navController.navigate(Routes.details(it)) },
                 onOpenRoutes = { navController.navigate(Routes.ROUTES) },
                 onOpenSearch = { navController.navigate(Routes.routesSearch()) { launchSingleTop = true } },
+                onOpenTrains = { navController.navigate(Routes.TRAINS) { launchSingleTop = true } },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
@@ -618,6 +623,8 @@ private fun AppNavHost(
                 navArgument("lon") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("title") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("navigate") { type = NavType.BoolType; defaultValue = false },
+                navArgument("replay") { type = NavType.BoolType; defaultValue = false },
+                navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null },
             ),
         ) { entry ->
             val lat = entry.arguments?.getString("lat")?.toDoubleOrNull()
@@ -635,6 +642,16 @@ private fun AppNavHost(
                 targetTitle = title,
                 initialRouteId = routeId,
                 startNavigation = startNav,
+                startReplay = entry.arguments?.getBoolean("replay") ?: false,
+                trainDataAttribution = entry.arguments?.getString("source") == "loko",
+            )
+        }
+        composable(Routes.TRAINS) {
+            TrainsScreen(
+                onBack = { navController.popBackStack() },
+                onShowOnMap = { latitude, longitude, title ->
+                    navController.navigate(Routes.trainPoint(latitude, longitude, title)) { launchSingleTop = true }
+                },
             )
         }
         composable(Routes.SAVED) {
@@ -660,6 +677,7 @@ private fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onOpenOnMap = { navController.navigate(Routes.mapsFor(it, startNavigation = false)) },
                 onStartDirections = { navController.navigate(Routes.mapsFor(it, startNavigation = true)) },
+                onReplayRoute = { navController.navigate(Routes.mapsFor(it, replay = true)) },
             )
         }
     }

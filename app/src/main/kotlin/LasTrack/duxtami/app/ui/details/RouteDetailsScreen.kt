@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TrendingDown
@@ -123,6 +124,7 @@ fun RouteDetailsScreen(
     onBack: () -> Unit,
     onOpenOnMap: (String) -> Unit,
     onStartDirections: (String) -> Unit = onOpenOnMap,
+    onReplayRoute: (String) -> Unit = onOpenOnMap,
     viewModel: RouteDetailsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -210,8 +212,8 @@ fun RouteDetailsScreen(
                     onToggleShowOnMap = viewModel::toggleShowOnMap,
                     onOpenOnMap = { onOpenOnMap(s.route.id) },
                     onStartDirections = { onStartDirections(s.route.id) },
+                    onReplayRoute = { onReplayRoute(s.route.id) },
                     onShowSteps = { showStepsSheet = true },
-                    onFlipRoute = viewModel::flipRoute,
                     onPickCustomImage = { imagePicker.launch("image/*") },
                     onRemoveCustomImage = { RouteImageStore.deleteImage(context, s.route.id) },
                     onOpenInGoogleMaps = handleOpenInGoogleMaps,
@@ -327,8 +329,8 @@ private fun DetailsContent(
     onToggleShowOnMap: () -> Unit,
     onOpenOnMap: () -> Unit,
     onStartDirections: () -> Unit,
+    onReplayRoute: () -> Unit,
     onShowSteps: () -> Unit,
-    onFlipRoute: () -> Unit,
     onPickCustomImage: () -> Unit,
     onRemoveCustomImage: () -> Unit,
     onOpenInGoogleMaps: () -> Unit,
@@ -414,10 +416,10 @@ private fun DetailsContent(
                 Spacer(Modifier.size(6.dp))
                 Text("Open Map", maxLines = 1)
             }
-            OutlinedButton(onClick = onFlipRoute, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+            OutlinedButton(onClick = onReplayRoute, enabled = geometry != null, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("Flip A ↔ B", maxLines = 1)
+                Text("Replay", maxLines = 1)
             }
         }
 

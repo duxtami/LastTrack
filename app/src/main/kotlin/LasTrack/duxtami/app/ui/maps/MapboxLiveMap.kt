@@ -9,6 +9,9 @@ import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteLineStyle
+import LasTrack.duxtami.app.core.model.ReplayCameraMode
+import LasTrack.duxtami.app.core.model.ReplayVehicle
+import LasTrack.duxtami.app.core.model.RouteReplaySample
 import com.mapbox.maps.extension.style.layers.properties.generated.IconRotationAlignment
 import LasTrack.duxtami.app.core.parser.RouteColorizer
 import LasTrack.duxtami.app.core.model.SavedPlace
@@ -41,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mapbox.common.MapboxOptions
+import com.mapbox.bindgen.Value
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
@@ -48,10 +52,10 @@ import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.get
 import com.mapbox.maps.extension.style.layers.addLayer
-import com.mapbox.maps.extension.style.layers.addLayerAt
 import com.mapbox.maps.extension.style.layers.generated.fillExtrusionLayer
 import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.generated.rasterDemSource
+import com.mapbox.maps.extension.style.sources.generated.vectorSource
 import com.mapbox.maps.extension.style.terrain.generated.removeTerrain
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
@@ -72,12 +76,15 @@ import com.mapbox.maps.plugin.scalebar.scalebar
 import org.osmdroid.util.BoundingBox
 
 class MapboxController(private val view: MapView) {
+    internal var replayActive = false
+    internal var onCameraInteraction: (() -> Unit)? = null
     val center: Point get() = view.mapboxMap.cameraState.center
     val zoom: Double get() = view.mapboxMap.cameraState.zoom
     val bearing: Double get() = view.mapboxMap.cameraState.bearing
     val pitch: Double get() = view.mapboxMap.cameraState.pitch
 
     fun move(latitude: Double, longitude: Double, zoom: Double = 17.0) {
+        onCameraInteraction?.invoke()
         view.mapboxMap.easeTo(
             CameraOptions.Builder().center(Point.fromLngLat(longitude, latitude)).zoom(zoom).build(),
             MapAnimationOptions.mapAnimationOptions { duration(450L) },
@@ -85,6 +92,7 @@ class MapboxController(private val view: MapView) {
     }
 
     fun zoomBy(amount: Double) {
+        onCameraInteraction?.invoke()
         view.mapboxMap.easeTo(
             CameraOptions.Builder().zoom((zoom + amount).coerceIn(2.0, 21.0)).build(),
             MapAnimationOptions.mapAnimationOptions { duration(250L) },
@@ -95,7 +103,9 @@ class MapboxController(private val view: MapView) {
         val points = geometry?.segments.orEmpty().flatMap { segment -> segment.points().map { Point.fromLngLat(it.longitude, it.latitude) }.toList() }
         if (points.isEmpty()) return
         view.post {
-            view.mapboxMap.setCamera(view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null))
+            if (!replayActive) {
+                view.mapboxMap.setCamera(view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null))
+            }
         }
     }
 
@@ -107,7 +117,7 @@ class MapboxController(private val view: MapView) {
     }
 }
 
-private class MapboxLayers(view: MapView) {
+private class MapboxLayers(private val view: MapView) {
     val pinnedRoutes = view.annotations.createPolylineAnnotationManager()
     val routes = view.annotations.createPolylineAnnotationManager()
     val arrows = view.annotations.createPointAnnotationManager()
@@ -125,6 +135,13 @@ private class MapboxLayers(view: MapView) {
         markers.iconAllowOverlap = true
         markers.iconIgnorePlacement = true
         places.addClickListener { annotation -> actions[annotation.id]?.invoke(); true }
+    }
+
+    fun dispose() {
+        actions.clear()
+        listOf(pinnedRoutes, routes, arrows, recording, places, markers, locations).forEach { manager ->
+            view.annotations.removeAnnotationManager(manager)
+        }
     }
 }
 
@@ -194,6 +211,9 @@ fun MapboxLiveMap(
     onPoiClicked: (MapPoi) -> Unit,
     onSavedPlaceClicked: (SavedPlace) -> Unit,
     onMapClicked: (Double, Double) -> Unit,
+    replaySample: RouteReplaySample? = null,
+    replayCameraMode: ReplayCameraMode = ReplayCameraMode.FOLLOW,
+    replayVehicle: ReplayVehicle = ReplayVehicle.ARROW,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -204,6 +224,8 @@ fun MapboxLiveMap(
     val poiCallback by rememberUpdatedState(onPoiClicked)
     val savedCallback by rememberUpdatedState(onSavedPlaceClicked)
     val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
+    val effectiveMap3d = preferences.map3d || replaySample != null && replayCameraMode != ReplayCameraMode.TOP
+    val currentMap3d by rememberUpdatedState(effectiveMap3d)
 
     val startBmp = remember(context, preferences.startMarkerStyle) {
         MapMarkerArt.createStartMarker(context, preferences.startMarkerStyle)
@@ -229,7 +251,7 @@ fun MapboxLiveMap(
                     .center(Point.fromLngLat(initialCamera.longitude, initialCamera.latitude))
                     .zoom(initialCamera.zoom.coerceIn(2.0, 21.0))
                     .bearing(initialCamera.bearing)
-                    .pitch(if (preferences.map3d) initialCamera.pitch.coerceAtLeast(45.0) else initialCamera.pitch)
+                    .pitch(if (preferences.map3d) initialCamera.pitch.coerceAtLeast(45.0) else 0.0)
                     .build()
             )
             gestures.updateSettings {
@@ -246,6 +268,7 @@ fun MapboxLiveMap(
         }
     }
     val controller = remember(mapView) { MapboxController(mapView) }
+    val replayRenderer = remember(mapView) { MapboxReplayRenderer(mapView, context) }
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
@@ -260,38 +283,69 @@ fun MapboxLiveMap(
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
     var retryCount by remember(mapView) { mutableStateOf(0) }
     val currentBasemapId by rememberUpdatedState(basemapId)
+    var styleLoadGeneration by remember(mapView) { mutableStateOf(0) }
+    var mapDisposed by remember(mapView) { mutableStateOf(false) }
+    var mapStarted by remember(mapView) { mutableStateOf(false) }
+
+    val installStyle: (Style) -> Unit = { style ->
+        layers?.dispose()
+        layers = MapboxLayers(mapView)
+        apply3dIfNeeded(style, currentMap3d)
+        replayRenderer.onStyleLoaded()
+        styleRevision += 1
+    }
 
     val applySatelliteFallback: (Boolean) -> Unit = { includeLabels ->
         val json = buildSatelliteFallbackStyleJson(includeLabels)
         usingSatelliteFallback = true
+        styleLoadGeneration += 1
+        val generation = styleLoadGeneration
         runCatching {
-            mapView.mapboxMap.loadStyle(json) {
-                layers = MapboxLayers(mapView)
-                styleRevision += 1
+            mapView.mapboxMap.loadStyle(json) { style ->
+                if (!mapDisposed && styleLoadGeneration == generation) installStyle(style)
             }
         }.onFailure { AppLogger.e("Mapbox", "Satellite fallback style failed", it) }
     }
 
     DisposableEffect(mapView, lifecycleOwner) {
-        onCreated(controller)
-        mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
-        mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         var isDisposed = false
-        var isStarted = false
         fun ensureStarted() {
-            if (!isDisposed && !isStarted) {
-                isStarted = true
+            if (!isDisposed && !mapDisposed && !mapStarted) {
+                mapStarted = true
                 runCatching { mapView.onStart() }
             }
         }
         fun ensureStopped() {
-            if (isStarted) {
-                isStarted = false
-                runCatching { mapView.onStop() }
+            if (mapStarted) {
+                mapStarted = false
+                runCatching { if (!mapDisposed) mapView.onStop() }
             }
         }
+        val observer = LifecycleEventObserver { _, event ->
+            if (isDisposed) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_START -> ensureStarted()
+                Lifecycle.Event.ON_STOP -> ensureStopped()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ensureStarted()
+        onDispose {
+            isDisposed = true
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ensureStopped()
+        }
+    }
+
+    DisposableEffect(mapView) {
+        onCreated(controller)
+        replayRenderer.start()
+        controller.onCameraInteraction = replayRenderer::onCameraInteraction
+        mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
+        mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         val idleSubscription = mapView.mapboxMap.subscribeMapIdle {
-            if (isDisposed) return@subscribeMapIdle
+            if (mapDisposed || replayRenderer.isActive) return@subscribeMapIdle
             runCatching {
                 val state = mapView.mapboxMap.cameraState
                 cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
@@ -300,7 +354,7 @@ fun MapboxLiveMap(
             }.onFailure { AppLogger.w("Mapbox", "Idle callback error", it) }
         }
         val errorSubscription = mapView.mapboxMap.subscribeMapLoadingError { event ->
-            if (isDisposed) return@subscribeMapLoadingError
+            if (mapDisposed) return@subscribeMapLoadingError
             val errorType = runCatching { event.type.name }.getOrDefault("")
             val failure = MapboxRequests.classify(event.message)
             val isFatal = failure == MapboxFailure.AUTH ||
@@ -330,28 +384,21 @@ fun MapboxLiveMap(
                 loadingError = failure
             }
         }
-        val observer = LifecycleEventObserver { _, event ->
-            if (isDisposed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> ensureStarted()
-                Lifecycle.Event.ON_STOP -> ensureStopped()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            ensureStarted()
-        }
         onDispose {
-            isDisposed = true
+            if (mapStarted) {
+                mapStarted = false
+                runCatching { mapView.onStop() }
+            }
+            mapDisposed = true
+            replayRenderer.dispose()
+            controller.onCameraInteraction = null
             runCatching {
                 val state = mapView.mapboxMap.cameraState
                 cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
             }
             runCatching { idleSubscription.cancel() }
             runCatching { errorSubscription.cancel() }
-            runCatching { lifecycleOwner.lifecycle.removeObserver(observer) }
-            ensureStopped()
+            runCatching { layers?.dispose() }
             runCatching { mapView.onDestroy() }
         }
     }
@@ -377,26 +424,34 @@ fun MapboxLiveMap(
         }
         usingSatelliteFallback = false
         loadingError = null
+        styleLoadGeneration += 1
+        val generation = styleLoadGeneration
 
         mapView.mapboxMap.loadStyle(styleUri) { style ->
-            if (lastLoadedStyleKey != styleKey) return@loadStyle
-            layers = MapboxLayers(mapView)
-            // Avoid attaching extra DEM tiles onto satellite unless user explicitly enabled 3D
-            if (preferences.map3d) {
-                apply3dIfNeeded(style, basemapId, true)
-            }
-            styleRevision += 1
+            if (mapDisposed || lastLoadedStyleKey != styleKey || styleLoadGeneration != generation) return@loadStyle
+            installStyle(style)
         }
     }
 
     // Toggle 3D pitch & terrain smoothly without reloading style
-    LaunchedEffect(mapView, preferences.map3d) {
-        mapView.mapboxMap.easeTo(
-            CameraOptions.Builder().pitch(if (preferences.map3d) 48.0 else 0.0).build(),
-            MapAnimationOptions.mapAnimationOptions { duration(400L) },
-        )
+    LaunchedEffect(mapView, effectiveMap3d, replaySample != null) {
+        if (replaySample == null) {
+            mapView.mapboxMap.easeTo(
+                CameraOptions.Builder().pitch(if (preferences.map3d) 48.0 else 0.0).build(),
+                MapAnimationOptions.mapAnimationOptions { duration(400L) },
+            )
+        }
         mapView.mapboxMap.getStyle { style ->
-            apply3dIfNeeded(style, basemapId, preferences.map3d)
+            apply3dIfNeeded(style, currentMap3d)
+        }
+    }
+
+    LaunchedEffect(mapView, styleRevision, replaySample, replayCameraMode, replayVehicle, effectiveMap3d) {
+        controller.replayActive = replaySample != null
+        replayRenderer.update(replaySample, replayCameraMode, replayVehicle, effectiveMap3d)
+        if (replaySample != null) {
+            delay(140L)
+            replayRenderer.settleCamera()
         }
     }
 
@@ -471,9 +526,9 @@ fun MapboxLiveMap(
     }
 
     // Auto-fit ONLY ONCE when a new route is explicitly opened (never hijacks camera on tab switch!)
-    LaunchedEffect(mapView, geometry, autoFitRouteId, preferences.autoFitRoute) {
+    LaunchedEffect(mapView, geometry, autoFitRouteId, preferences.autoFitRoute, replaySample != null) {
         if (autoFitRouteId != null && geometry != null) {
-            if (preferences.autoFitRoute) controller.fit(geometry)
+            if (preferences.autoFitRoute && replaySample == null) controller.fit(geometry)
             autoFitConsumedCallback(autoFitRouteId)
         }
     }
@@ -616,6 +671,7 @@ fun MapboxLiveMap(
     }
 
     LaunchedEffect(preferences.showMapPlaces, mapView) {
+        if (replaySample != null) return@LaunchedEffect
         val (box, zoom) = controller.viewport()
         viewportCallback(box, zoom)
     }
@@ -660,29 +716,38 @@ fun MapboxLiveMap(
     }
 }
 
-private fun apply3dIfNeeded(style: Style, basemapId: String?, enabled: Boolean) {
+private fun apply3dIfNeeded(style: Style, enabled: Boolean) {
     val demSourceId = "lasttrack-dem"
     val buildingsLayerId = "lasttrack-buildings"
+    val buildingsSourceId = "lasttrack-buildings-source"
+    val standardConfiguration = style.getStyleImportConfigProperties("basemap").value
+    if (standardConfiguration?.containsKey("show3dObjects") == true) {
+        style.setStyleImportConfigProperty("basemap", "show3dObjects", Value(enabled))
+    }
     if (!enabled) {
         runCatching { style.removeTerrain() }
         runCatching { if (style.styleLayerExists(buildingsLayerId)) style.removeStyleLayer(buildingsLayerId) }
+        runCatching { if (style.styleSourceExists(buildingsSourceId)) style.removeStyleSource(buildingsSourceId) }
+        runCatching { if (style.styleSourceExists(demSourceId)) style.removeStyleSource(demSourceId) }
         return
     }
-    if (!IndependentSatelliteSources.isMapboxSatellite(basemapId)) {
-        runCatching {
-            if (!style.styleSourceExists(demSourceId)) {
-                style.addSource(rasterDemSource(demSourceId) {
-                    url("mapbox://mapbox.mapbox-terrain-dem-v1")
-                    tileSize(514)
-                })
-            }
-            style.setTerrain(terrain(demSourceId) { exaggeration(1.0) })
+    runCatching {
+        if (!style.styleSourceExists(demSourceId)) {
+            style.addSource(rasterDemSource(demSourceId) {
+                url("mapbox://mapbox.mapbox-terrain-dem-v1")
+                tileSize(514)
+            })
         }
-    }
-    if (basemapId == "mapbox_dark" || basemapId == "mapbox_outdoors") {
+        style.setTerrain(terrain(demSourceId) { exaggeration(1.0) })
+    }.onFailure { AppLogger.w("Mapbox", "3D terrain could not be applied", it) }
+    if (standardConfiguration?.containsKey("show3dObjects") != true) {
         runCatching {
-            if (!style.styleLayerExists(buildingsLayerId) && style.styleSourceExists("composite")) {
-                style.addLayer(fillExtrusionLayer(buildingsLayerId, "composite") {
+            if (!style.styleLayerExists(buildingsLayerId)) {
+                val sourceId = if (style.styleSourceExists("composite")) "composite" else buildingsSourceId
+                if (!style.styleSourceExists(sourceId)) {
+                    style.addSource(vectorSource(sourceId) { url("mapbox://mapbox.mapbox-streets-v8") })
+                }
+                style.addLayer(fillExtrusionLayer(buildingsLayerId, sourceId) {
                     sourceLayer("building")
                     minZoom(15.0)
                     fillExtrusionColor("#82958d")
@@ -691,6 +756,6 @@ private fun apply3dIfNeeded(style: Style, basemapId: String?, enabled: Boolean) 
                     fillExtrusionOpacity(0.75)
                 })
             }
-        }
+        }.onFailure { AppLogger.w("Mapbox", "3D buildings could not be applied", it) }
     }
 }
