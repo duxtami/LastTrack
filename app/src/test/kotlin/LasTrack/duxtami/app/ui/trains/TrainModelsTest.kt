@@ -18,6 +18,12 @@ class TrainModelsTest {
         assertNull(trainNumber("１２３４５"))
     }
 
+    @Test fun platformPlaceholdersAreUnknownButMultipleOrLetteredPlatformsSurvive() {
+        listOf(null, "", "  ", " 0 ", "-", "Null", "na").forEach { assertNull(trainPlatform(it)) }
+        assertEquals("1;3", trainPlatform(" 1;3 "))
+        assertEquals("2A", trainPlatform("2A"))
+    }
+
     @Test fun originDateIsStrictAndDoesNotNormalizeInvalidCalendarDates() {
         assertEquals(LocalDate.of(2028, 2, 29), trainOriginDate("2028-02-29"))
         assertNull(trainOriginDate("2027-02-29"))

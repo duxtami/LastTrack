@@ -1,6 +1,9 @@
 package LasTrack.duxtami.app.ui.maps
 
+import LasTrack.duxtami.app.core.map.MapProviderRegistry
+import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.EndMarkerStyle
+import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.ParkingMarkerStyle
 import LasTrack.duxtami.app.core.model.StartMarkerStyle
 import LasTrack.duxtami.app.core.model.WaypointMarkerStyle
@@ -10,6 +13,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IndependentSatelliteSourcesTest {
+    @Test fun mapboxSatelliteIsDefaultAndExplicitStylesSurviveProviderChanges() {
+        val registry = MapProviderRegistry(listOf(MapboxProvider()))
+        val initial = AppPreferences()
+        assertEquals(MapProviderId.MAPBOX, initial.mapProvider)
+        assertEquals(IndependentSatelliteSources.MAPBOX_SATELLITE,
+            registry.resolveBasemap(initial.mapProvider, initial.basemapFor(initial.mapProvider))?.id)
+        val restored = initial.withProviderBasemap(MapProviderId.MAPBOX, IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS)
+            .withSelectedProvider(MapProviderId.OPEN_STREET_MAP).withSelectedProvider(MapProviderId.MAPBOX)
+        assertEquals(IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS, restored.basemapFor(restored.mapProvider))
+    }
+
     @Test fun eoxTilesUseWebMercatorAndRowBeforeColumn() {
         assertEquals("s2cloudless-2024_3857/default/g/15/13664/23411.jpg",
             IndependentSatelliteSources.imageryPath(15, 23411, 13664))

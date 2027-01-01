@@ -9,11 +9,11 @@ class MapboxProvider : MapProvider {
     override val id = MapProviderId.MAPBOX
     override val availability = MapAvailability.Ready
     override val basemaps = listOf(
+        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE, "Satellite"),
+        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS, "Satellite Streets"),
         BasemapStyle("mapbox_standard", "Standard · 3D buildings"),
         BasemapStyle("mapbox_dark", "Dark"),
         BasemapStyle("mapbox_outdoors", "Outdoors & trails"),
-        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE, "Satellite"),
-        BasemapStyle(IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS, "Satellite Streets"),
         BasemapStyle("mapbox_studio", "My Mapbox Studio style"),
     )
 }

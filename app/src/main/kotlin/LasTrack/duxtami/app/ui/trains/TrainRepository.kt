@@ -22,6 +22,83 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal class TrainRepository {
+    suspend fun network(): TrainNetwork = withContext(Dispatchers.Default) {
+        parseTrainNetwork(request("live/map"))
+    }
+
+    suspend fun route(number: String): List<TrainCoordinates> = withContext(Dispatchers.Default) {
+        requireNotNull(trainNumber(number))
+        parseTrainRoute(request("train/$number/route"), number)
+    }
+
+    suspend fun searchStations(query: String): List<TrainStation> =
+        parseStations(request("search/station?q=" + URLEncoder.encode(query.trim(), "UTF-8")))
+
+    internal fun parseStations(payload: Any): List<TrainStation> {
+        val rows = when (payload) {
+            is JSONArray -> payload
+            is JSONObject -> payload.optJSONArray("data") ?: payload.optJSONArray("stations")
+            else -> null
+        } ?: throw TrainRequestException("Loko returned an unreadable station search. Please retry.")
+        return buildList {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val code = trainStationCode(row.text("code", "station_code").orEmpty()) ?: continue
+                add(TrainStation(code, row.text("name", "station_name") ?: code))
+                if (size >= 30) break
+            }
+        }.distinctBy { it.code }
+    }
+
+    suspend fun betweenStations(from: TrainStation, to: TrainStation, boardingDate: LocalDate): List<TrainBetweenResult> {
+        val payload = request("search/route", JSONObject().put("from", from.code).put("to", to.code).put("date", boardingDate.toString()))
+        return parseBetweenStations(payload, from, to, boardingDate)
+    }
+
+    internal fun parseBetweenStations(
+        payload: Any,
+        from: TrainStation,
+        to: TrainStation,
+        boardingDate: LocalDate,
+    ): List<TrainBetweenResult> {
+        val root = payload.objectData()
+        root.text("date")?.let { returnedDate ->
+            if (trainOriginDate(returnedDate) != boardingDate) {
+                throw TrainRequestException("The provider returned trains for a different travel date. Please search again.")
+            }
+        }
+        val rows = root.optJSONArray("trains")
+            ?: throw TrainRequestException("Loko returned an unreadable station route search. Please retry.")
+        return buildList {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val number = trainNumber(row.text("number", "train_number", "train_no").orEmpty()) ?: continue
+                val fromStop = row.optJSONObject("from_stop")
+                val toStop = row.optJSONObject("to_stop")
+                val fromCode = trainStationCode(fromStop?.text("stn_code", "station_code", "code").orEmpty()) ?: continue
+                val toCode = trainStationCode(toStop?.text("stn_code", "station_code", "code").orEmpty()) ?: continue
+                if (fromCode == toCode) continue
+                val fromDay = fromStop?.optInt("day_num", 0)?.takeIf { it in 1..15 }
+                val toDay = toStop?.optInt("day_num", 0)?.takeIf { it in 1..15 }
+                add(TrainBetweenResult(
+                    train = TrainSearchResult(number, row.text("name", "train_name") ?: "Train " + number),
+                    from = TrainStation(fromCode, fromStop?.text("stn_name", "station_name", "name") ?: if (fromCode == from.code) from.name else fromCode),
+                    to = TrainStation(toCode, toStop?.text("stn_name", "station_name", "name") ?: if (toCode == to.code) to.name else toCode),
+                    departureTime = row.text("dep_time")?.takeIf(::validClock),
+                    arrivalTime = row.text("arr_time")?.takeIf(::validClock),
+                    duration = row.text("duration"),
+                    distanceKm = row.text("distance_km")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 },
+                    fromPlatform = trainPlatform(fromStop?.text("platform")),
+                    toPlatform = trainPlatform(toStop?.text("platform")),
+                    runsOnDate = trainFlag(row.opt("runs_today")),
+                    originDate = fromDay?.let { boardingDate.minusDays(it.toLong() - 1) },
+                    boardingDate = boardingDate,
+                    arrivalDay = if (fromDay != null && toDay != null && toDay >= fromDay) toDay - fromDay + 1 else null,
+                ))
+            }
+        }.distinctBy { it.train.number + ":" + it.from.code + ":" + it.to.code }
+    }
+
     suspend fun search(query: String): List<TrainSearchResult> {
         val payload = request("search/train?q=" + URLEncoder.encode(query.trim(), "UTF-8"))
         return parseSearch(payload)
@@ -63,20 +140,37 @@ internal class TrainRepository {
         if (timetable == null && report == null) {
             throw TrainRequestException(reportResult.exceptionOrNull()?.message ?: "No train information was returned.")
         }
+        buildJourney(train, originDate, timetable, report, reportResult.exceptionOrNull()?.message)
+    }
+
+    suspend fun refresh(previous: TrainJourney): TrainJourney {
+        val report = report(previous.train, previous.originDate)
+        val timetable = previous.timetable ?: capture { timetable(previous.train, previous.originDate) }.getOrNull()
+        return buildJourney(previous.train, previous.originDate, timetable, report)
+    }
+
+    private fun buildJourney(
+        train: TrainSearchResult,
+        originDate: LocalDate,
+        timetable: TrainTimetable?,
+        report: TrainReport?,
+        reportError: String? = null,
+    ): TrainJourney {
         val changedRoute = timetable != null && report != null && report.stops.any { current -> timetable.stops.none { it.code == current.code } }
         val warnings = buildList {
-            if (report == null) add("Running report unavailable. Showing scheduled stops only. " + reportResult.exceptionOrNull()?.message.orEmpty())
+            if (report == null) add("Running report unavailable. Showing scheduled stops only. " + reportError.orEmpty())
             if (timetable == null) add("Full timetable unavailable. Showing stops included in the running report.")
             if (changedRoute) add("The running report uses a different route. Showing its reported stop list; verify the operating route on NTES.")
             report?.serviceNotice?.let(::add)
         }
-        TrainJourney(
+        return TrainJourney(
             train = train.copy(name = report?.trainName ?: timetable?.train?.name ?: train.name),
             originDate = originDate,
             stops = if (changedRoute) report!!.stops else mergeStops(timetable?.stops.orEmpty(), report?.stops.orEmpty()),
             report = report,
             checkedAt = Instant.now(),
             warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" "),
+            timetable = timetable,
         )
     }
 
@@ -102,7 +196,7 @@ internal class TrainRepository {
                     day = day,
                     arrival = TrainStopTime(scheduled = trainScheduledTime(originDate, day, row.text("arr_time", "sch_arrival_time"))),
                     departure = TrainStopTime(scheduled = trainScheduledTime(originDate, day, row.text("dep_time", "sch_departure_time"))),
-                    platform = row.text("platform"),
+                    platform = trainPlatform(row.text("platform")),
                     coordinates = row.coordinates(),
                 ))
             }
@@ -157,7 +251,7 @@ internal class TrainRepository {
                         expected = departure,
                         reported = trainTimeIsReported(departure, departed, estimated, validUpdated, now),
                     ),
-                    platform = if (cancelled) null else row.text("platform"),
+                    platform = if (cancelled) null else trainPlatform(row.text("platform")),
                     coordinates = row.coordinates(),
                     cancelled = cancelled,
                 ))
@@ -175,7 +269,7 @@ internal class TrainRepository {
         }
         return TrainReport(
             trainName = root.text("train_name"),
-            status = status,
+            status = status.lowercase(Locale.ROOT),
             currentStation = root.text("curStn", "current_station"),
             delayMinutes = root.text("delay")?.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt(),
             updatedAt = validUpdated,
@@ -183,6 +277,7 @@ internal class TrainRepository {
             estimated = root.optBoolean("eta") || root.text("source").equals("eta", true) || validUpdated == null,
             stops = stops,
             serviceNotice = notice,
+            departed = trainFlag(root.opt("departedCurStn")),
         )
     }
 
@@ -196,7 +291,7 @@ internal class TrainRepository {
             if (current == null) scheduled else scheduled.copy(
                 arrival = current.arrival.copy(scheduled = current.arrival.scheduled ?: scheduled.arrival.scheduled),
                 departure = current.departure.copy(scheduled = current.departure.scheduled ?: scheduled.departure.scheduled),
-                platform = current.platform ?: scheduled.platform,
+                platform = if (current.cancelled) null else current.platform ?: scheduled.platform,
                 coordinates = current.coordinates ?: scheduled.coordinates,
                 cancelled = current.cancelled,
             )
@@ -271,10 +366,12 @@ internal class TrainRepository {
     }
 }
 
-private fun Any.objectData(): JSONObject {
+internal fun Any.objectData(): JSONObject {
     val root = this as? JSONObject ?: throw TrainRequestException("Loko returned unreadable train details.")
     return root.optJSONObject("data") ?: root
 }
+
+private fun validClock(value: String): Boolean = value.matches(Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))
 
 private fun JSONObject.text(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
     opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }

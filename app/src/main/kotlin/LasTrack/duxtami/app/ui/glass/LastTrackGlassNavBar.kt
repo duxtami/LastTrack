@@ -69,43 +69,19 @@ data class GlassNavItem(
 fun rememberLastTrackGlassConfig(forceDarkBackdrop: Boolean? = null): GlassEffectConfig {
     val isDark = forceDarkBackdrop ?: (MaterialTheme.colorScheme.surface.luminance() < 0.5f)
     return remember(isDark) {
-        if (isDark) {
-            GlassEffectConfig(
-                globalEnabled = true,
-                vibrancy = 1.2f,
-                blurRadius = 3f,
-                lensHeight = 0.42f,
-                lensAmount = 0.62f,
-                chromaticAberration = true,
-                depthEffect = true,
-                surfaceTintColor = Color(0xFF1F2227),
-                highlightColor = Color.White,
-                highlightOpacity = 0.55f,
-                style = GlassStyle.LIQUID,
-                puckColor = Color.White,
-                puckOpacity = 0.20f,
-                surfaceOpacity = 0.52f,
-                navBarEnabled = true
-            )
-        } else {
-            GlassEffectConfig(
-                globalEnabled = true,
-                vibrancy = 1.1f,
-                blurRadius = 3f,
-                lensHeight = 0.38f,
-                lensAmount = 0.55f,
-                chromaticAberration = true,
-                depthEffect = true,
-                surfaceTintColor = Color(0xFFFDFDFD),
-                highlightColor = Color.White,
-                highlightOpacity = 0.70f,
-                style = GlassStyle.LIQUID,
-                puckColor = Color(0xFF141414),
-                puckOpacity = 0.12f,
-                surfaceOpacity = 0.62f,
-                navBarEnabled = true
-            )
-        }
+        GlassEffectConfig(
+            vibrancy = 1f,
+            blurRadius = 6f,
+            lensHeight = 0.28f,
+            lensAmount = 0.32f,
+            chromaticAberration = false,
+            surfaceTintColor = if (isDark) Color(0xFF1D2025) else Color(0xFFFDFDFD),
+            surfaceOpacity = if (isDark) 0.60f else 0.67f,
+            highlightColor = Color.White,
+            highlightOpacity = if (isDark) 0.52f else 0.70f,
+            puckColor = if (isDark) Color.White else Color(0xFF141414),
+            puckOpacity = if (isDark) 0.20f else 0.12f,
+        )
     }
 }
 
@@ -125,24 +101,23 @@ fun LastTrackGlassNavBar(
     glassConfig: GlassEffectConfig = LocalGlassEffectConfig.current
 ) {
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val useGlass = glassConfig.isEnabledFor(GlassComponent.NAV_BAR) && isGlassAllowed()
+    val useGlass = glassConfig.isEnabledFor(GlassComponent.NAV_BAR)
+    val useBackdrop = useGlass && isGlassAllowed() && glassConfig.style != GlassStyle.TRANSPARENT
 
     val backgroundColor = if (useGlass) {
         Color.Transparent
-    } else if (forceDarkBackdrop != null) {
-        if (forceDarkBackdrop) Color(0xD91A1C20) else Color(0xE8F8F9FA)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
-    val selectedContentColor = when (forceDarkBackdrop) {
+    val selectedContentColor = when (if (useBackdrop) forceDarkBackdrop else null) {
         true -> Color(0xFFFFFFFF)
         false -> Color(0xFF121417)
         null -> MaterialTheme.colorScheme.onSurface
     }
-    val unselectedContentColor = when (forceDarkBackdrop) {
-        true -> Color(0xCCFFFFFF)
-        false -> Color(0xB8121417)
+    val unselectedContentColor = when (if (useGlass) forceDarkBackdrop else null) {
+        true -> Color(0xE6FFFFFF)
+        false -> Color(0xD9121417)
         null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -156,7 +131,7 @@ fun LastTrackGlassNavBar(
             Modifier.liquidGlass(
                 config = glassConfig,
                 shape = NavBarShape,
-                highlightAlpha = glassConfig.highlightOpacity,
+                backdropAvailable = useBackdrop,
                 frozen = LocalTabBarBackdropFrozen.current
             )
         } else {
@@ -186,7 +161,7 @@ fun LastTrackGlassNavBar(
                     tabBarContentModifier = tabBarContentModifier,
                     elevations = FloatingTabBarDefaults.elevations(
                         inlineElevation = 0.dp,
-                        expandedElevation = 0.dp
+                        expandedElevation = if (useGlass) 5.dp else 0.dp
                     ),
                     colors = FloatingTabBarDefaults.colors(
                         backgroundColor = backgroundColor,
@@ -198,7 +173,7 @@ fun LastTrackGlassNavBar(
                         tabInlineContentPadding = PaddingValues(8.dp),
                         tabWidth = tabWidth
                     ),
-                    backdrop = if (useGlass) LocalAppBackdrop.current else null,
+                    backdrop = if (useBackdrop) LocalAppBackdrop.current else null,
                     accentColor = selectedContentColor
                 ) {
                     items.forEachIndexed { index, item ->

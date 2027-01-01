@@ -3,6 +3,7 @@ package LasTrack.duxtami.app.ui.glass
 import android.app.ActivityManager
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -12,8 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
@@ -73,7 +77,6 @@ fun shouldUseTranslucentGlassFallback(style: GlassStyle, renderEffectSupported: 
 internal const val LENS_MAX_DP = 48f
 private const val EdgeHighlightAlpha = 0.55f
 private val EdgeHighlightWidth = 0.8f.dp
-private const val HighlightAngleFrozen = 45f
 
 fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.S
@@ -113,10 +116,11 @@ fun Modifier.liquidGlass(
     shape: CornerBasedShape = RoundedCornerShape(0.dp),
     applyEdgeEffects: Boolean = true,
     blurRadiusDp: Float = config.blurRadius,
-    highlightAlpha: Float = EdgeHighlightAlpha,
+    highlightAlpha: Float = config.highlightOpacity,
     backdropScale: Float = glassResolutionScale(blurRadiusDp),
     frozen: () -> Boolean = { false },
     loopBucket: (() -> Int)? = LocalBackdropLoopBucket.current,
+    backdropAvailable: Boolean = true,
 ): Modifier {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val surfaceTintColor = if (config.surfaceTintColor.isSpecified) {
@@ -127,10 +131,35 @@ fun Modifier.liquidGlass(
         Color(0xFFFAFAFA)
     }
 
-    if (!isGlassAllowed() || shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())) {
-        return this
-            .clip(shape)
-            .background(surfaceTintColor.copy(alpha = config.surfaceOpacity.coerceIn(0f, 1f)))
+    val fallback = !backdropAvailable || !isGlassAllowed() ||
+        shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())
+    val tint = surfaceTintColor.copy(alpha = config.surfaceOpacity.coerceIn(0f, 1f))
+    val surface = if (fallback && config.style == GlassStyle.LIQUID) tint.compositeOver(tint) else tint
+    val rimColor = if (config.highlightColor.isSpecified) config.highlightColor else Color.White
+    val rimAlpha = if (applyEdgeEffects && config.style == GlassStyle.LIQUID) highlightAlpha.coerceIn(0f, 1f) else 0f
+    val surfaceBrush = remember(surface, rimColor, rimAlpha) {
+        if (rimAlpha > 0f) {
+            Brush.verticalGradient(
+                0f to rimColor.copy(alpha = rimAlpha * 0.18f).compositeOver(surface),
+                0.38f to surface,
+                0.78f to surface,
+                1f to Color.Black.copy(alpha = rimAlpha * 0.08f).compositeOver(surface),
+            )
+        } else SolidColor(surface)
+    }
+
+    if (fallback) {
+        val frosted = clip(shape).background(surfaceBrush)
+        if (rimAlpha == 0f) return frosted
+        val rim = remember(rimColor, rimAlpha, surfaceTintColor) {
+            val lowerEdge = if (surfaceTintColor.luminance() < 0.5f) rimColor else Color.Black
+            Brush.verticalGradient(
+                0f to rimColor.copy(alpha = rimAlpha * 0.85f),
+                0.5f to rimColor.copy(alpha = rimAlpha * 0.2f),
+                1f to lowerEdge.copy(alpha = rimAlpha * 0.24f),
+            )
+        }
+        return frosted.border(EdgeHighlightWidth, rim, shape)
     }
 
     val backdrop = LocalAppBackdrop.current
@@ -141,7 +170,6 @@ fun Modifier.liquidGlass(
     val lensHeightPx = with(density) { (config.lensHeight * LENS_MAX_DP).dp.toPx() } * resolutionScale
     val lensAmountPx = with(density) { (config.lensAmount * LENS_MAX_DP).dp.toPx() } * resolutionScale
 
-    val animatedHighlightAngle = HighlightAngleFrozen
     val shapeBlock: () -> Shape = remember(shape) { { shape } }
     val plainBlur = config.style == GlassStyle.BLUR
 
@@ -166,20 +194,13 @@ fun Modifier.liquidGlass(
         }
     }
 
-    val rimColor = if (config.highlightColor.isSpecified) config.highlightColor else Color.White
-    val rimAlpha = (highlightAlpha * (config.highlightOpacity / EdgeHighlightAlpha)).coerceIn(0f, 1f)
-
-    val highlightBlock: (() -> Highlight?)? = remember(applyEdgeEffects, plainBlur, rimColor, rimAlpha, animatedHighlightAngle) {
-        if (applyEdgeEffects && !plainBlur) {
-            {
-                Highlight(
-                    width = EdgeHighlightWidth,
-                    style = HighlightStyle.Default(
-                        color = rimColor.copy(alpha = rimAlpha),
-                        angle = animatedHighlightAngle,
-                    ),
-                )
-            }
+    val highlightBlock: (() -> Highlight?)? = remember(rimColor, rimAlpha) {
+        if (rimAlpha > 0f) {
+            val highlight = Highlight(
+                width = EdgeHighlightWidth,
+                style = HighlightStyle.Default(color = rimColor.copy(alpha = rimAlpha)),
+            )
+            ({ highlight })
         } else null
     }
 
@@ -187,12 +208,8 @@ fun Modifier.liquidGlass(
         if (applyEdgeEffects) ({ Shadow.Default }) else null
     }
 
-    val surfaceBlock: DrawScope.() -> Unit = remember(surfaceTintColor, config.surfaceOpacity) {
-        {
-            if (config.surfaceOpacity > 0f) {
-                drawRect(color = surfaceTintColor.copy(alpha = config.surfaceOpacity), size = size)
-            }
-        }
+    val surfaceBlock: DrawScope.() -> Unit = remember(surfaceBrush) {
+        { drawRect(brush = surfaceBrush) }
     }
 
     return drawBackdrop(

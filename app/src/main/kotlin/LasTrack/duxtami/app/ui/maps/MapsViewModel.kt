@@ -49,7 +49,7 @@ data class ProviderOption(val id: MapProviderId, val availability: MapAvailabili
 
 data class MapsUiState(
     val providers: List<ProviderOption> = emptyList(),
-    val selected: MapProviderId = MapProviderId.GOOGLE_MAPS,
+    val selected: MapProviderId = MapProviderId.MAPBOX,
     val selectedAvailability: MapAvailability = MapAvailability.Unavailable("loading"),
     val basemap: BasemapStyle? = null,
     val availableBasemaps: List<BasemapStyle> = emptyList(),

@@ -253,7 +253,7 @@ internal fun replayLongitudeTowards(current: Double, target: Double, fraction: D
     return (current + difference * fraction.coerceIn(0.0, 1.0) + 540.0) % 360.0 - 180.0
 }
 
-private fun createReplayVehicleBitmap(vehicle: ReplayVehicle, density: Float): Bitmap {
+internal fun createReplayVehicleBitmap(vehicle: ReplayVehicle, density: Float): Bitmap {
     val height = if (vehicle == ReplayVehicle.TRAIN) 112 else 64
     val bitmap = Bitmap.createBitmap((64 * density).toInt().coerceAtLeast(64), (height * density).toInt().coerceAtLeast(height), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap).apply { scale(density, density) }

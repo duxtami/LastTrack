@@ -12,6 +12,28 @@ internal val IndiaRailwayZone: ZoneId = ZoneId.of("Asia/Kolkata")
 
 internal data class TrainSearchResult(val number: String, val name: String)
 
+internal enum class TrainSearchMode { STATIONS, NUMBER }
+
+internal enum class TrainStationField { FROM, TO }
+
+internal data class TrainStation(val code: String, val name: String)
+
+internal data class TrainBetweenResult(
+    val train: TrainSearchResult,
+    val from: TrainStation,
+    val to: TrainStation,
+    val departureTime: String?,
+    val arrivalTime: String?,
+    val duration: String?,
+    val distanceKm: Double?,
+    val fromPlatform: String?,
+    val toPlatform: String?,
+    val runsOnDate: Boolean?,
+    val originDate: LocalDate?,
+    val boardingDate: LocalDate,
+    val arrivalDay: Int?,
+)
+
 internal data class TrainCoordinates(val latitude: Double, val longitude: Double)
 
 internal data class TrainStopTime(
@@ -43,6 +65,7 @@ internal data class TrainReport(
     val estimated: Boolean,
     val stops: List<TrainStop>,
     val serviceNotice: String?,
+    val departed: Boolean? = null,
 )
 
 internal data class TrainJourney(
@@ -52,11 +75,28 @@ internal data class TrainJourney(
     val report: TrainReport?,
     val checkedAt: Instant,
     val warning: String?,
+    val timetable: TrainTimetable? = null,
 )
 
 internal class TrainRequestException(message: String) : Exception(message)
 
 internal fun trainNumber(value: String): String? = value.trim().takeIf { it.matches(Regex("[0-9]{5}")) }
+
+internal fun trainStationCode(value: String): String? = value.trim().uppercase(Locale.ROOT)
+    .takeIf { it.matches(Regex("[A-Z0-9]{1,10}")) }
+
+internal fun trainPlatform(value: String?): String? = value?.trim()?.takeUnless {
+    it.isBlank() || it == "0" || it == "-" || it.equals("null", true) || it.equals("NA", true) || it.equals("N/A", true)
+}
+
+internal fun TrainStation.platforms(value: String?): List<String> = trainPlatform(value)
+    ?.split(';', ',', '/')?.mapNotNull(::trainPlatform)?.map { "$code PF $it" }.orEmpty()
+
+internal fun trainFlag(value: Any?): Boolean? = when (value?.toString()?.lowercase(Locale.ROOT)) {
+    "true", "1" -> true
+    "false", "0" -> false
+    else -> null
+}
 
 internal fun trainOriginDate(value: String): LocalDate? {
     if (!value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return null

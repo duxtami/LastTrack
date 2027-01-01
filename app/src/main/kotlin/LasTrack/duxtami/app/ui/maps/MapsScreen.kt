@@ -28,6 +28,7 @@ import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.layerBackdrop
 import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import LasTrack.duxtami.app.ui.glass.isGlassAllowed
 import LasTrack.duxtami.app.ui.glass.liquidGlass
+import LasTrack.duxtami.app.ui.glass.rememberLastTrackGlassConfig
 import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.Manifest
@@ -55,7 +56,6 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -167,7 +167,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asAndroidPath
@@ -283,8 +283,7 @@ fun MapsScreen(
     val scope = rememberCoroutineScope()
     val isGlassNav = LocalIsGlassNavBar.current
     val recordingInset = if (isGlassNav) 92.dp else 16.dp
-    val glassConfig = LocalGlassEffectConfig.current
-    val useGlassPills = isGlassNav && isGlassAllowed()
+    val useGlassPills = isGlassNav && LocalGlassEffectConfig.current.anyComponentEnabled
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val mapboxToken = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
 
@@ -624,7 +623,8 @@ fun MapsScreen(
     }
 
     val mapContentBackdrop = rememberLayerBackdrop()
-    val useRealGlassOnMapPills = useGlassPills && state.selected != MapProviderId.MAPBOX && state.selectedAvailability is MapAvailability.Ready
+    val useRealGlassOnMapPills = useGlassPills && state.selected != MapProviderId.MAPBOX &&
+        state.selectedAvailability is MapAvailability.Ready && isGlassAllowed()
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (state.selectedAvailability is MapAvailability.Ready) {
@@ -637,8 +637,8 @@ fun MapsScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(48.dp))
-                        Text("Mapbox · maps with depth", style = MaterialTheme.typography.headlineSmall)
-                        Text("Connect a public Mapbox token for native vector maps, real 3D buildings, terrain and your Studio styles.", textAlign = TextAlign.Center)
+                        Text("Mapbox Satellite", style = MaterialTheme.typography.headlineSmall)
+                        Text("Connect your public Mapbox token to load satellite imagery and 3D terrain.", textAlign = TextAlign.Center)
                         Button(onClick = { showMapboxSetup = true }) { Text("Connect Mapbox") }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) }) { Text("Google Maps") }
@@ -666,7 +666,6 @@ fun MapsScreen(
                         replayVehicle = replay.vehicle,
                         onCreated = { activeMapbox = it },
                         onSetup = { showMapboxSetup = true },
-                        onSwitchFallbackProvider = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) },
                         onCameraChanged = viewModel::onCameraMoved,
                         onAutoFitConsumed = viewModel::consumeAutoFit,
                         onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
@@ -807,14 +806,19 @@ fun MapsScreen(
                 useGlassPills && !sampledTopDark -> Color(0xFF006B58)
                 else -> MaterialTheme.colorScheme.primary
             }
-            val topPillConfig = remember(sampledTopDark, glassConfig) {
-                glassConfig.copy(
-                    surfaceTintColor = if (sampledTopDark) Color(0xFF1D2025) else Color(0xFFFDFDFD),
-                    surfaceOpacity = if (sampledTopDark) 0.54f else 0.64f,
+            val topPillConfig = rememberLastTrackGlassConfig(forceDarkBackdrop = sampledTopDark)
+            val pillColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
+
+            @Composable
+            fun Modifier.mapPillGlass(): Modifier {
+                if (!useGlassPills) return this
+                val base = if (useRealGlassOnMapPills) this else shadow(5.dp, CircleShape, clip = false)
+                return base.liquidGlass(
+                    config = topPillConfig,
+                    shape = CircleShape,
+                    backdropAvailable = useRealGlassOnMapPills,
                 )
             }
-            val frostedPillBg = if (sampledTopDark) Color(0xCC1D2025) else Color(0xDCFDFDFD)
-            val frostedPillBorder = if (sampledTopDark) BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)) else BorderStroke(0.8.dp, Color.Black.copy(alpha = 0.12f))
 
             // --- Top Expressive Map Controls Bar (Places pill hidden; works in background!) ---
             Column(
@@ -834,19 +838,12 @@ fun MapsScreen(
                         // Map Provider / Style Selector Pill (solid when glass OFF, Liquid Glass on osmdroid, frosted on Mapbox)
                         Surface(
                             shape = CircleShape,
-                            color = when {
-                                useRealGlassOnMapPills -> Color.Transparent
-                                useGlassPills -> frostedPillBg
-                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
-                            shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
+                            color = pillColor,
+                            shadowElevation = if (useGlassPills) 0.dp else 6.dp,
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .padding(end = 10.dp)
-                                .then(
-                                    if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
-                                ),
+                                .mapPillGlass(),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -878,14 +875,9 @@ fun MapsScreen(
                             // Open in Google Maps Pill
                             Surface(
                                 shape = CircleShape,
-                                color = when {
-                                    useRealGlassOnMapPills -> Color.Transparent
-                                    useGlassPills -> frostedPillBg
-                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
-                                shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
-                                modifier = if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                                color = pillColor,
+                                shadowElevation = if (useGlassPills) 0.dp else 6.dp,
+                                modifier = Modifier.mapPillGlass(),
                             ) {
                                 IconButton(
                                     onClick = {
@@ -913,14 +905,9 @@ fun MapsScreen(
                             // Search Pill
                             Surface(
                                 shape = CircleShape,
-                                color = when {
-                                    useRealGlassOnMapPills -> Color.Transparent
-                                    useGlassPills -> frostedPillBg
-                                    else -> MaterialTheme.colorScheme.primaryContainer
-                                },
-                                border = if (useGlassPills && !useRealGlassOnMapPills) frostedPillBorder else null,
-                                shadowElevation = if (useRealGlassOnMapPills) 0.dp else 6.dp,
-                                modifier = if (useRealGlassOnMapPills) Modifier.liquidGlass(config = topPillConfig, shape = CircleShape) else Modifier,
+                                color = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
+                                shadowElevation = if (useGlassPills) 0.dp else 6.dp,
+                                modifier = Modifier.mapPillGlass(),
                             ) {
                                 IconButton(
                                     onClick = { showSearchDialog = true },

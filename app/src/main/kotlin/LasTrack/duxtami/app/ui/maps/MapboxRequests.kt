@@ -3,7 +3,7 @@ package LasTrack.duxtami.app.ui.maps
 internal enum class MapboxFailure(val description: String) {
     NETWORK("Some Mapbox resources failed. Check your connection or style."),
     AUTH("Mapbox denied access. Check the public token and style permissions."),
-    LIMIT("Mapbox rate limit reached. Wait before retrying or choose another provider."),
+    LIMIT("Mapbox rate limit reached. Your map selection is unchanged."),
 }
 
 internal object MapboxRequests {

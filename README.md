@@ -117,10 +117,17 @@ track segments stay separate. Playback pauses while the app is in the background
 record a new GPS track. Mapbox needs your own public token in **Settings → Mapbox & Studio**.
 The existing elevation profile remains available in route details.
 
-Choose **Trains** on Home to search Indian trains and inspect their stops and running information.
-Select the date the train left its origin station, including for overnight journeys. Reported and
-estimated information is labelled separately; refresh is user initiated and a missing report is
-never treated as a confirmed position. Train information is provided by [Loko](https://loko.devh.in/)
+Open **Search trains** below the Home filters. **Between stations** uses the date you board in
+India and supports filtering both departure and arrival platforms when supplied. Check the station
+codes: results may include nearby terminals, and platforms can change. **Number or name** uses
+the date the train left its first station, which may be earlier than the boarding date.
+
+**Live map** shows the network on Mapbox Satellite. Tap a train for its latest update and stops.
+Choose **Track on live map** in a running train's details to see its route. While the map is visible,
+the network refreshes about every five minutes and a running train's report about once a minute.
+Movement between reports is an estimate, not continuous GPS. The detailed map uses route geometry
+and expected arrival times when available. Missing or stale data does not create new movement.
+Train information is provided by [Loko](https://loko.devh.in/)
 under its [API terms](https://loko.devh.in/terms), with visible attribution on the train screens.
 Third-party running information may be delayed or unavailable; confirm travel changes with the
 railway.
@@ -128,7 +135,7 @@ railway.
 ## Satellite imagery
 OpenStreetMap does not supply satellite photos. Its independent Satellite / Aerial view uses [EOX Sentinel-2 cloudless 2024](https://maps.eox.at/) for regional context through zoom 13 (10 m mosaic, non-commercial use). At zoom 14–19 it shows [OpenAerialMap contributor imagery](https://docs.imagery.hotosm.org/usage/using-imagery/) over [OpenStreetMap streets](https://www.openstreetmap.org/copyright). High-resolution coverage is local. Where OpenAerialMap has no imagery, the attributed street map remains visible. Hybrid adds EOX labels through z14. The provider stays selected. No keys are borrowed from another provider.
 
-Mapbox uses native Satellite and Satellite Streets styles. If the SDK reports a rate limit, wait at least one minute before manually retrying. Check token or style permissions for authorization errors. The app does not switch providers on your behalf.
+Mapbox Satellite is the default for new installations. LastTrack remembers explicit provider and style choices. Native satellite styles skip lower-zoom prefetch. If Mapbox reports a rate limit, wait at least one minute before manually retrying. Check token or style permissions for authorization errors. The map stays on Mapbox. The provider's account limits and pricing still apply.
 
 ## Route cards, parking and shared places
 

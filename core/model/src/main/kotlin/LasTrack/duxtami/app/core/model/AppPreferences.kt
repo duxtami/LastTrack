@@ -88,7 +88,7 @@ data class AppPreferences(
     val navBarStyle: NavBarStyle = NavBarStyle.LIQUID_GLASS,
     val dynamicColor: Boolean = true,
     val amoled: Boolean = false,
-    val mapProvider: MapProviderId = MapProviderId.GOOGLE_MAPS,
+    val mapProvider: MapProviderId = MapProviderId.MAPBOX,
     val basemapId: String = DEFAULT_BASEMAP_ID,
     val providerBasemaps: Map<MapProviderId, String> = emptyMap(),
     val showMapPlaces: Boolean = true,

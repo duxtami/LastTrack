@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -16,6 +17,106 @@ class TrainRepositoryTest {
     private val train = TrainSearchResult("12841", "Train 12841")
     private val originDate = LocalDate.of(2026, 12, 25)
     private val checkedAt = Instant.parse("2026-12-26T12:00:00Z")
+    private val from = TrainStation("NDLS", "New Delhi")
+    private val to = TrainStation("HWH", "Howrah Jn")
+    private val boardingDate = LocalDate.of(2027, 1, 1)
+
+    @Test fun platformFiltersDistinguishNearbyTerminalsAndSeparateAlternatives() {
+        assertEquals(listOf("NDLS PF 1", "NDLS PF 3", "NDLS PF 5"), from.platforms("1; 3/5,0"))
+        assertFalse("NDLS PF 1" in TrainStation("DLI", "Delhi").platforms("1"))
+        assertTrue(from.platforms("N/A").isEmpty())
+    }
+
+    @Test fun stationSearchNormalizesCodesAndKeepsTheFirstValidSuggestionPerCode() {
+        val stations = repository.parseStations(JSONArray("""[
+            {"code":" ndls ","name":" New Delhi "}, {"code":"NDLS","name":"Duplicate"},
+            {"code":"A B"}, {"code":""}, {"name":"No code"}, {"station_code":"DLI","station_name":"Delhi Jn"}
+        ]"""))
+        assertEquals(listOf(from, TrainStation("DLI", "Delhi Jn")), stations)
+    }
+
+    @Test fun routeKeepsActualNearbyStationsAndDerivesTheOriginDateFromTheBoardingDay() {
+        val payload = JSONObject("""{
+            "date":"2027-01-01","trains":[{
+                "number":"01234","name":"Special","runs_today":true,
+                "dep_time":"23:45","arr_time":"16:15","duration":"16:30","distance_km":1432.5,
+                "from_stop":{"stn_code":"DLI","stn_name":"Delhi Jn","day_num":2,"platform":"1;3"},
+                "to_stop":{"stn_code":"SDAH","stn_name":"Sealdah","day_num":3,"platform":5}
+            }]
+        }""")
+        val result = repository.parseBetweenStations(payload, from, to, boardingDate).single()
+        assertEquals(TrainSearchResult("01234", "Special"), result.train)
+        assertEquals(TrainStation("DLI", "Delhi Jn"), result.from)
+        assertEquals(TrainStation("SDAH", "Sealdah"), result.to)
+        assertEquals("1;3", result.fromPlatform)
+        assertEquals("5", result.toPlatform)
+        assertEquals("23:45", result.departureTime)
+        assertEquals("16:15", result.arrivalTime)
+        assertEquals("16:30", result.duration)
+        assertEquals(1432.5, result.distanceKm!!, 0.001)
+        assertEquals(true, result.runsOnDate)
+        assertEquals(boardingDate, result.boardingDate)
+        assertEquals(LocalDate.of(2026, 12, 31), result.originDate)
+        assertEquals(2, result.arrivalDay)
+    }
+
+    @Test fun routeDeduplicatesByTrainAndStopPairAndKeepsNonRunningTrainsDistinctFromUnknown() {
+        val payload = JSONObject("""{"trains":[
+            {"number":"12345","runs_today":false,"from_stop":{"stn_code":"NDLS","day_num":1},"to_stop":{"stn_code":"HWH","day_num":1}},
+            {"number":"12345","from_stop":{"stn_code":"NDLS"},"to_stop":{"stn_code":"HWH"}},
+            {"number":"12345","from_stop":{"stn_code":"DLI"},"to_stop":{"stn_code":"HWH"}},
+            {"number":"12345","from_stop":{"stn_code":"DLI"},"to_stop":{"stn_code":"DLI"}},
+            {"number":"1234"}
+        ]}""")
+        val routes = repository.parseBetweenStations(payload, from, to, boardingDate)
+        assertEquals(listOf("NDLS", "DLI"), routes.map { it.from.code })
+        assertEquals(false, routes.first().runsOnDate)
+        assertEquals(boardingDate, routes.first().originDate)
+        assertEquals(1, routes.first().arrivalDay)
+        assertNull(routes.last().runsOnDate)
+        assertNull(routes.last().originDate)
+    }
+
+    @Test fun malformedNearbyStationsNeverBecomeTheRequestedPair() {
+        val payload = JSONObject("""{"trains":[
+            {"number":"12345","from_stop":{"stn_code":"?"},"to_stop":{"stn_code":"HWH"}},
+            {"number":"12346","from_stop":{"stn_code":"NDLS"}},
+            {"number":"12347","runs_today":"unknown","from_stop":{"stn_code":"DLI"},"to_stop":{"stn_code":"HWH"}},
+            {"number":"12348","runs_today":1,"from_stop":{"stn_code":"NDLS"},"to_stop":{"stn_code":"HWH"}}
+        ]}""")
+        val results = repository.parseBetweenStations(payload, from, to, boardingDate)
+        assertEquals(listOf("12347", "12348"), results.map { it.train.number })
+        assertEquals(listOf(null, true), results.map { it.runsOnDate })
+    }
+
+    @Test fun invalidRouteFieldsDoNotInventADepartureDateTimesOrPlatforms() {
+        val payload = JSONObject("""{"trains":[{
+            "number":"12345","dep_time":"24:00","arr_time":"18:60","distance_km":-1,
+            "from_stop":{"stn_code":"NDLS","day_num":0,"platform":0},
+            "to_stop":{"stn_code":"HWH","day_num":2,"platform":"NA"}
+        }]}""")
+        val result = repository.parseBetweenStations(payload, from, to, boardingDate).single()
+        assertNull(result.originDate)
+        assertNull(result.arrivalDay)
+        assertNull(result.departureTime)
+        assertNull(result.arrivalTime)
+        assertNull(result.distanceKm)
+        assertNull(result.fromPlatform)
+        assertNull(result.toPlatform)
+    }
+
+    @Test fun emptyRoutesAreDifferentFromMissingTrainsOrAnInvalidOrMismatchedBoardingDate() {
+        val empty = JSONObject("""{"date":"2027-01-01","trains":[]}""")
+        assertTrue(repository.parseBetweenStations(empty, from, to, boardingDate).isEmpty())
+        assertThrows(TrainRequestException::class.java) {
+            repository.parseBetweenStations(JSONObject(), from, to, boardingDate)
+        }
+        listOf("2026-12-31", "2027-02-29").forEach { date ->
+            assertThrows(TrainRequestException::class.java) {
+                repository.parseBetweenStations(empty.put("date", date), from, to, boardingDate)
+            }
+        }
+    }
 
     @Test fun documentedSearchShapeUsesTrainNumberAsTheObjectKey() {
         val results = repository.parseSearch(JSONArray("""[{"12957":"Swarna Jayanti Rajdhani Express"},{"01234":"Special train"}]"""))

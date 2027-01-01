@@ -21,14 +21,14 @@ import androidx.compose.ui.unit.dp
 fun MapboxSetupDialog(preferences: AppPreferences, onSave: (String, String) -> Unit, onDismiss: () -> Unit) {
     var token by remember { mutableStateOf(preferences.mapboxAccessToken) }
     var style by remember { mutableStateOf(preferences.mapboxStyleUri) }
-    val validToken = token.trim().startsWith("pk.")
+    val validToken = MapboxRequests.validToken(token.trim())
     val validStyle = style.isBlank() || style.trim().startsWith("mapbox://styles/")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mapbox & Studio") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Connect your Mapbox account with a public access token to use vector maps, 3D buildings and terrain. You can also paste a published Studio style URI.")
+                Text("Use your public Mapbox token for Satellite, 3D terrain and Studio styles. Mapbox usage limits and pricing apply to your account.")
                 OutlinedTextField(
                     value = token, onValueChange = { token = it },
                     label = { Text("Public access token (pk.…)") },

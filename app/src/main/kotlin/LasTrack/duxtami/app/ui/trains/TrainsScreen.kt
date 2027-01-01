@@ -3,6 +3,8 @@
 package LasTrack.duxtami.app.ui.trains
 
 import LasTrack.duxtami.app.theme.GroupedItemShapes
+import LasTrack.duxtami.app.ui.common.LastTrackSegments
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -58,10 +62,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -85,13 +89,32 @@ fun TrainsScreen(
     onBack: () -> Unit,
     onShowOnMap: (latitude: Double, longitude: Double, title: String) -> Unit,
 ) {
-    val model: TrainsViewModel = viewModel()
+    val model: TrainsViewModel = hiltViewModel()
     val state = model.state
     val keyboard = LocalSoftwareKeyboardController.current
     val uriHandler = LocalUriHandler.current
     var showDatePicker by remember { mutableStateOf(false) }
-    val search = { keyboard?.hide(); model.search() }
-    DisposableEffect(model) { onDispose { model.cancelRequests() } }
+    var mapOpen by rememberSaveable { mutableStateOf(false) }
+    val stations = state.searchMode == TrainSearchMode.STATIONS
+    val details = state.journey != null || state.loadingDetails
+    val resultsScroll = rememberLazyListState()
+    val detailScroll = rememberLazyListState()
+    var fromPlatform by rememberSaveable(state.betweenResults) { mutableStateOf<String?>(null) }
+    var toPlatform by rememberSaveable(state.betweenResults) { mutableStateOf<String?>(null) }
+    val openMap = {
+        keyboard?.hide()
+        model.dismissStationSuggestions()
+        mapOpen = true
+    }
+    val back = {
+        when {
+            mapOpen -> mapOpen = false
+            details -> model.closeJourney()
+            state.editingStation != null -> model.dismissStationSuggestions()
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = mapOpen || details || state.editingStation != null, onBack = back)
 
     Scaffold(
         modifier = Modifier.imePadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -100,15 +123,19 @@ fun TrainsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Trains", style = MaterialTheme.typography.titleLarge)
-                        Text("Indian Railways", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (mapOpen) "Live map" else "Trains", style = MaterialTheme.typography.titleLarge)
+                        Text(state.journey?.train?.number ?: "Indian Railways", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
-                    if (state.journey != null) IconButton(onClick = model::retry, enabled = !state.loading) {
+                    if (!mapOpen && !details) TextButton(onClick = openMap) {
+                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(20.dp))
+                        Text("Live map")
+                    }
+                    if (state.journey != null) IconButton(onClick = model::retry, enabled = !state.refreshing) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh train report")
                     }
                 },
@@ -126,36 +153,58 @@ fun TrainsScreen(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            if (mapOpen) {
+                TrainLiveMap(model, state) { train, date ->
+                    mapOpen = false
+                    model.updateOriginDate(date.toString())
+                    model.select(train)
+                }
+                return@Box
+            }
             LazyColumn(
+                state = if (details) detailScroll else resultsScroll,
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                item {
-                    SearchTrainCard(
+                if (!details) item {
+                    LastTrackSegments(
+                        labels = listOf("Between stations", "Number or name"),
+                        selected = state.searchMode.ordinal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { model.setSearchMode(TrainSearchMode.entries[it]) }
+                    Spacer(Modifier.height(12.dp))
+                    if (stations) StationSearchCard(state, model) {
+                        keyboard?.hide()
+                        model.dismissStationSuggestions()
+                        showDatePicker = true
+                    } else SearchTrainCard(
                         state = state,
                         onQueryChange = model::updateQuery,
                         onDateChange = model::updateOriginDate,
                         onDatePicker = { showDatePicker = true },
-                        onSearch = search,
+                        onSearch = { keyboard?.hide(); model.search() },
                     )
                     Spacer(Modifier.height(16.dp))
+                }
+                if (state.error != null) item {
+                    TrainMessageCard(
+                        if (details) "Showing the last report" else "Couldn’t load train information",
+                        state.error, action = if (state.dateError) null else "Retry", onAction = model::retry,
+                    )
                 }
                 when {
                     state.loading -> item {
                         TrainMessageCard(
                             title = if (state.loadingDetails) "Checking this journey" else "Finding trains",
-                            message = if (state.loadingDetails) "Loading the timetable and available running report…" else "Searching by train number or name…",
+                            message = if (state.loadingDetails) "Loading timetable and running report…" else "Searching Indian Railways…",
                             loading = true,
                         )
-                    }
-                    state.error != null -> item {
-                        TrainMessageCard(title = "Couldn’t load train information", message = state.error, action = "Retry", onAction = model::retry)
                     }
                     state.journey != null -> {
                         val journey = state.journey
                         item {
-                            TrainJourneyCard(journey, onShowOnMap)
+                            TrainJourneyCard(journey, openMap)
                             Spacer(Modifier.height(14.dp))
                             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Scheduled stops", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
@@ -179,6 +228,16 @@ fun TrainsScreen(
                                 Text("Verify travel details on NTES")
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                             }
+                        }
+                    }
+                    stations -> {
+                        if (state.betweenResults.isNotEmpty()) {
+                            betweenTrainResults(
+                                state.betweenResults, fromPlatform, toPlatform,
+                                { fromPlatform = it }, { toPlatform = it }, model::selectBetween,
+                            )
+                        } else if (state.searchedBetween && state.error == null) item {
+                            TrainMessageCard("No trains found", "Try another boarding date or a nearby station.")
                         }
                     }
                     state.results.isNotEmpty() -> {
@@ -205,30 +264,27 @@ fun TrainsScreen(
                     state.searched -> item {
                         TrainMessageCard("No trains found", "Try the five-digit train number, another name or a shorter search.")
                     }
-                    else -> item {
-                        TrainMessageCard("Find your next train", "Search a train number or name to see its stops, available running report and position on your map.")
-                        Text("For an overnight journey, use the date the train left its first station—even when you board the next day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
-                    }
                 }
             }
         }
     }
 
     if (showDatePicker) {
-        val initialDate = trainOriginDate(state.originDate) ?: LocalDate.now(IndiaRailwayZone)
+        val initialDate = trainOriginDate(if (stations) state.boardingDate else state.originDate) ?: LocalDate.now(IndiaRailwayZone)
         val picker = rememberDatePickerState(initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
                     picker.selectedDateMillis?.let { millis ->
-                        model.updateOriginDate(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                        val date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                        if (stations) model.updateBoardingDate(date) else model.updateOriginDate(date)
                     }
                     showDatePicker = false
                 }, enabled = picker.selectedDateMillis != null) { Text("Use date") }
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } },
-        ) { DatePicker(state = picker, title = { Text("Origin departure date", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) }) }
+        ) { DatePicker(state = picker, title = { Text(if (stations) "Boarding date" else "Origin departure date", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) }) }
     }
 }
 
@@ -292,7 +348,7 @@ private fun TrainMessageCard(title: String, message: String, loading: Boolean = 
 }
 
 @Composable
-private fun TrainJourneyCard(journey: TrainJourney, onShowOnMap: (Double, Double, String) -> Unit) {
+private fun TrainJourneyCard(journey: TrainJourney, openMap: () -> Unit) {
     val report = journey.report
     val stale = report?.updatedAt?.isBefore(journey.checkedAt.minusSeconds(1800)) == true
     Surface(shape = GroupedItemShapes.Single, color = MaterialTheme.colorScheme.primaryContainer) {
@@ -331,15 +387,11 @@ private fun TrainJourneyCard(journey: TrainJourney, onShowOnMap: (Double, Double
                     Text(warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 }
             }
-            val coordinates = report?.coordinates
-            if (report != null && coordinates != null && report.status !in listOf("cancelled", "not_started", "scheduled")) {
-                OutlinedButton(onClick = {
-                    onShowOnMap(coordinates.latitude, coordinates.longitude, journey.train.number + " · " + journey.train.name + " · " + journey.originDate + " · provider position")
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
-                    Text(if (report.estimated) "Show estimated position" else "Show provider position")
+            if (report?.status !in listOf("cancelled", "not_started", "scheduled") && report?.coordinates != null) {
+                OutlinedButton(onClick = openMap, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+                    Text(if (report.status == "running") "Track on live map" else "Show last position")
                 }
-                Text("Position from the provider’s latest update; it may be estimated between stations.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

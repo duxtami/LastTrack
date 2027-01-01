@@ -145,46 +145,6 @@ private class MapboxLayers(private val view: MapView) {
     }
 }
 
-private fun buildSatelliteFallbackStyleJson(includeLabels: Boolean): String {
-    val labelSources = if (includeLabels) {
-        """,
-    "esri-labels": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    },
-    "esri-roads": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    }"""
-    } else ""
-    val labelLayers = if (includeLabels) {
-        """,
-    {"id": "esri-roads-layer", "type": "raster", "source": "esri-roads"},
-    {"id": "esri-labels-layer", "type": "raster", "source": "esri-labels"}"""
-    } else ""
-    return """
-{
-  "version": 8,
-  "name": "Satellite Fallback",
-  "sources": {
-    "esri-sat": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    }$labelSources
-  },
-  "layers": [
-    {"id": "esri-sat-layer", "type": "raster", "source": "esri-sat"}$labelLayers
-  ]
-}
-""".trimIndent()
-}
-
 @Composable
 fun MapboxLiveMap(
     modifier: Modifier,
@@ -204,7 +164,6 @@ fun MapboxLiveMap(
     preferences: AppPreferences,
     onCreated: (MapboxController) -> Unit,
     onSetup: () -> Unit,
-    onSwitchFallbackProvider: () -> Unit = {},
     onCameraChanged: (lat: Double, lon: Double, zoom: Double, bearing: Double, pitch: Double) -> Unit,
     onAutoFitConsumed: (String) -> Unit,
     onViewportChanged: (BoundingBox, Double) -> Unit,
@@ -214,6 +173,7 @@ fun MapboxLiveMap(
     replaySample: RouteReplaySample? = null,
     replayCameraMode: ReplayCameraMode = ReplayCameraMode.FOLLOW,
     replayVehicle: ReplayVehicle = ReplayVehicle.ARROW,
+    mapOverlay: @Composable (MapView) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -272,7 +232,7 @@ fun MapboxLiveMap(
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
-    var usingSatelliteFallback by remember(mapView) { mutableStateOf(false) }
+    val defaultPrefetch = remember(mapView) { mapView.mapboxMap.getPrefetchZoomDelta() }
     var cooldown by remember(mapView) { mutableStateOf(0L) }
     LaunchedEffect(cooldown) {
         if (cooldown > 0) {
@@ -282,7 +242,6 @@ fun MapboxLiveMap(
     }
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
     var retryCount by remember(mapView) { mutableStateOf(0) }
-    val currentBasemapId by rememberUpdatedState(basemapId)
     var styleLoadGeneration by remember(mapView) { mutableStateOf(0) }
     var mapDisposed by remember(mapView) { mutableStateOf(false) }
     var mapStarted by remember(mapView) { mutableStateOf(false) }
@@ -293,18 +252,6 @@ fun MapboxLiveMap(
         apply3dIfNeeded(style, currentMap3d)
         replayRenderer.onStyleLoaded()
         styleRevision += 1
-    }
-
-    val applySatelliteFallback: (Boolean) -> Unit = { includeLabels ->
-        val json = buildSatelliteFallbackStyleJson(includeLabels)
-        usingSatelliteFallback = true
-        styleLoadGeneration += 1
-        val generation = styleLoadGeneration
-        runCatching {
-            mapView.mapboxMap.loadStyle(json) { style ->
-                if (!mapDisposed && styleLoadGeneration == generation) installStyle(style)
-            }
-        }.onFailure { AppLogger.e("Mapbox", "Satellite fallback style failed", it) }
     }
 
     DisposableEffect(mapView, lifecycleOwner) {
@@ -369,16 +316,6 @@ fun MapboxLiveMap(
             if (failure == MapboxFailure.LIMIT) {
                 cooldown = MapboxRequests.limit(token, SystemClock.elapsedRealtime())
             }
-            val activeBasemap = currentBasemapId
-            if (IndependentSatelliteSources.isMapboxSatellite(activeBasemap) &&
-                !usingSatelliteFallback &&
-                failure != MapboxFailure.AUTH
-            ) {
-                AppLogger.w("Mapbox", "Falling back to Esri satellite imagery after $failure ($errorType)")
-                loadingError = failure
-                applySatelliteFallback(activeBasemap == IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS)
-                return@subscribeMapLoadingError
-            }
             if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
                 AppLogger.w("Mapbox", "Load failed: $failure ($errorType)")
                 loadingError = failure
@@ -417,12 +354,9 @@ fun MapboxLiveMap(
         cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
         if (cooldown > 0L) {
             loadingError = MapboxFailure.LIMIT
-            if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) {
-                applySatelliteFallback(basemapId == IndependentSatelliteSources.MAPBOX_SATELLITE_STREETS)
-            }
             return@LaunchedEffect
         }
-        usingSatelliteFallback = false
+        mapView.mapboxMap.setPrefetchZoomDelta(if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) 0 else defaultPrefetch)
         loadingError = null
         styleLoadGeneration += 1
         val generation = styleLoadGeneration
@@ -678,26 +612,22 @@ fun MapboxLiveMap(
 
     Box(modifier) {
         key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) }
+        if (styleRevision > 0) key(mapView, styleRevision) { mapOverlay(mapView) }
         loadingError?.let { message ->
             val colorScheme = MaterialTheme.colorScheme
-            val isFallback = usingSatelliteFallback
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp, vertical = 104.dp),
-                color = if (isFallback) colorScheme.surfaceContainerHighest.copy(alpha = 0.94f) else colorScheme.errorContainer,
+                color = colorScheme.errorContainer,
                 shadowElevation = 6.dp,
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
-                        text = if (isFallback) {
-                            "Showing backup satellite imagery · ${message.description}"
-                        } else {
-                            message.description
-                        },
+                        text = message.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isFallback) colorScheme.onSurface else colorScheme.onErrorContainer,
+                        color = colorScheme.onErrorContainer,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (message == MapboxFailure.AUTH) {
@@ -708,7 +638,6 @@ fun MapboxLiveMap(
                                 loadingError = null
                             }) { Text(if (cooldown > 0L) "Retry in ${cooldown}s" else "Retry Mapbox") }
                         }
-                        TextButton(onClick = onSwitchFallbackProvider) { Text("OpenStreetMap") }
                     }
                 }
             }

@@ -268,26 +268,6 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                if (onOpenTrains != null && !searchActive) {
-                    item(key = "trains") {
-                        Surface(
-                            onClick = onOpenTrains,
-                            shape = GroupedItemShapes.Single,
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        ) {
-                            ListItem(
-                                headlineContent = { Text("Trains", fontWeight = FontWeight.SemiBold) },
-                                supportingContent = { Text("Find a train and follow its journey") },
-                                leadingContent = {
-                                    Icon(Icons.Filled.Train, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                },
-                                trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            )
-                        }
-                    }
-                }
                 item {
                     Row(
                         modifier = Modifier
@@ -348,6 +328,27 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (onOpenTrains != null && !searchActive) {
+                    item(key = "trains") {
+                        Surface(
+                            onClick = onOpenTrains,
+                            shape = GroupedItemShapes.Single,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            ListItem(
+                                headlineContent = { Text("Search trains", fontWeight = FontWeight.SemiBold) },
+                                supportingContent = { Text("Between stations or by train number and name") },
+                                leadingContent = {
+                                    Icon(Icons.Filled.Train, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                },
+                                trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            )
                         }
                     }
                 }
