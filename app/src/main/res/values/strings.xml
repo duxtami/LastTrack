@@ -137,6 +137,8 @@
     <string name="setting_default_basemap">Map style</string>
     <string name="setting_show_map_places">Live places &amp; POI details</string>
     <string name="setting_show_map_places_desc">Show real place names, categories and details on the map</string>
+    <string name="setting_show_live_trains">Live moving trains</string>
+    <string name="setting_show_live_trains_desc">Show trains on the main Maps tab using the latest reports with estimated motion</string>
     <string name="setting_auto_fit">Auto-fit route</string>
     <string name="setting_auto_fit_desc">Zoom the map to show the whole route</string>
     <string name="setting_start_end">Start and end markers</string>
@@ -168,15 +170,15 @@
     <string name="all_categories">All</string>
     <string name="no_matching_places">No matching places found</string>
     <string name="no_saved_places">No saved places yet</string>
-    <string name="add_coordinates_hint">Add coordinates from Google Maps, WhatsApp or any app with categories, custom notes and photos.</string>
+    <string name="add_coordinates_hint">Add coordinates or links from Google Maps, Apple Maps and OpenStreetMap, with categories, notes and photos.</string>
     <string name="add_place_button">Add Place / Coordinates</string>
     <string name="place_saved_success">Place saved successfully</string>
-    <string name="invalid_coordinates_error">Could not parse coordinates. Please enter valid coordinates (e.g. 28.6139, 77.2090) or a Google Maps link.</string>
+    <string name="invalid_coordinates_error">Could not find an exact pin. Enter coordinates (e.g. 28.6139, 77.2090) or a supported map link.</string>
     <string name="copied_to_clipboard">Coordinates copied to clipboard</string>
     <string name="view_on_map">View on Map</string>
     <string name="add_saved_place_title">Add Place / Coordinates</string>
     <string name="place_name_label">Place Name</string>
-    <string name="coordinates_or_link_label">Coordinates or Google Maps Link</string>
+    <string name="coordinates_or_link_label">Coordinates or map link</string>
     <string name="category_label">Category</string>
     <string name="description_reminder_label">Description / Reminder Note</string>
     <string name="photo_attachment_label">Photo Attachment</string>
@@ -192,4 +194,9 @@
     <string name="park_bike_reminder_title">Save parking</string>
     <string name="park_bike_reminder_desc">Save your parking spot in Places. During a recording, a parking pin is also saved with the route.</string>
     <string name="action_open_google_maps">Open in Google Maps</string>
+    <string name="setting_interface_style">Interface style</string>
+    <string name="setting_interface_style_desc">Choose Liquid Glass or Material for the bottom bar and map controls</string>
+    <string name="setting_interface_style_compat_desc">Choose frosted glass or Material for the bottom bar and map controls. Blur needs Android 12+.</string>
+    <string name="interface_style_liquid_glass">Liquid Glass</string>
+    <string name="interface_style_material">Material</string>
 </resources>

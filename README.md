@@ -102,6 +102,9 @@ Home, Maps and Saved Places are the main navigation tabs. Settings persists the 
 style and map controls. Saved places support custom icons, persistent marker colors and backups.
 GPX/KML/KMZ files can be opened or shared into the app, including multiple shared attachments.
 Shared Google Maps links resolve coordinates and can be inspected on the selected map or saved.
+Apple Maps coordinate links and OpenStreetMap marker or map-view links also open offline, without
+an account or an extra map SDK. Explicit markers take priority over the map camera; ambiguous
+destinations are rejected instead of saving the wrong pin.
 
 ## Intentionally postponed
 
@@ -132,10 +135,29 @@ under its [API terms](https://loko.devh.in/terms), with visible attribution on t
 Third-party running information may be delayed or unavailable; confirm travel changes with the
 railway.
 
+The main **Maps** tab also shows live train reports across Mapbox and the raster providers. Tap a
+train to inspect its latest report. Visible maps refresh reports about once a minute; movement
+between reports is estimated, and stale reports stop moving. Turn the overlay on or off in
+**Settings → Maps → Live moving trains**. The choice persists and is included in backups.
+
 ## Satellite imagery
 OpenStreetMap does not supply satellite photos. Its independent Satellite / Aerial view uses [EOX Sentinel-2 cloudless 2024](https://maps.eox.at/) for regional context through zoom 13 (10 m mosaic, non-commercial use). At zoom 14–19 it shows [OpenAerialMap contributor imagery](https://docs.imagery.hotosm.org/usage/using-imagery/) over [OpenStreetMap streets](https://www.openstreetmap.org/copyright). High-resolution coverage is local. Where OpenAerialMap has no imagery, the attributed street map remains visible. Hybrid adds EOX labels through z14. The provider stays selected. No keys are borrowed from another provider.
 
 Mapbox Satellite is the default for new installations. LastTrack remembers explicit provider and style choices. Native satellite styles skip lower-zoom prefetch. If Mapbox reports a rate limit, wait at least one minute before manually retrying. Check token or style permissions for authorization errors. The map stays on Mapbox. The provider's account limits and pricing still apply.
+
+Mapbox shows loading progress and a retry action if a style stalls. Token setup accepts the bundled
+public token when present, validates Studio URIs, and offers a show-token control. Cooldowns are
+isolated by the full credential. A recovered map clears transient connection messages.
+
+Liquid Glass captures the actual app background. On Mapbox it samples reduced-resolution native
+map snapshots for the floating controls and navigation, while the screen is in the foreground.
+Captures are bounded to four per second during camera movement and about one every 1.5 seconds
+while stationary. Older Android versions and low-memory devices use readable tinted surfaces.
+
+**Settings → Appearance → Interface style** switches between **Liquid Glass** and **Material**.
+The choice applies to the bottom navigation and every floating map control, including location,
+recording, parking, compass, 3D, replay, speedometer and zoom. The glass navigation uses a draggable
+refractive selection lens with spring motion; Material uses solid controls.
 
 ## Route cards, parking and shared places
 
@@ -167,5 +189,14 @@ the in-app token field works without a build secret. No local Android build is r
   120,000-point streaming + progress + cancellation
 * `:core:map` - provider registry / basemap fallback
 * `:app` - formatters
+
+Regression coverage also includes Home search and filters, Mapbox credentials/styles/cooldowns,
+cross-map coordinate imports, train identity checks and stationary estimates for station-only reports.
+Train details refresh running reports while visible; station fallback positions are always labeled
+estimated and do not invent movement.
+
+The offline cross-map import addition was informed by the user's starred GeoShare and VeloSpot
+projects. Wayneedle and Loadstone were also reviewed for relevant trip and return-to-pin features.
+The parser implementation is original and adds no new dependency.
 
 Parser tests use kxml2 on the JVM; on Android the platform pull parser is used.

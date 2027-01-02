@@ -268,6 +268,8 @@ fun LasTrackApp(
     val effectiveMapBottomDark = if (isOnMapsTab) mapBottomDark else null
     val glassConfig = rememberLastTrackGlassConfig(forceDarkBackdrop = effectiveMapBottomDark)
     val appBackdrop = rememberLayerBackdrop()
+    var mapGlassBackdrop by remember { mutableStateOf<LasTrack.duxtami.app.ui.glass.backdrop.Backdrop?>(null) }
+    val publishMapGlassBackdrop = remember { { backdrop: LasTrack.duxtami.app.ui.glass.backdrop.Backdrop? -> mapGlassBackdrop = backdrop } }
     val useGlassBackdrop = isGlassNav && isGlassAllowed()
 
     Row(Modifier.fillMaxSize()) {
@@ -287,7 +289,8 @@ fun LasTrackApp(
 
         if (isGlassNav) {
             CompositionLocalProvider(
-                LocalAppBackdrop provides appBackdrop,
+                LocalAppBackdrop provides (if (isOnMapsTab) mapGlassBackdrop ?: appBackdrop else appBackdrop),
+                LasTrack.duxtami.app.ui.glass.LocalMapGlassBackdrop provides publishMapGlassBackdrop,
                 LocalGlassEffectConfig provides glassConfig,
                 LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar provides true,
             ) {
@@ -300,14 +303,14 @@ fun LasTrackApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
                             .then(
                                 if (useGlassBackdrop && showNav) {
                                     Modifier.layerBackdrop(appBackdrop)
                                 } else {
                                     Modifier
                                 },
-                            ),
+                            )
+                            .background(MaterialTheme.colorScheme.background),
                     ) {
                         AppNavHost(
                             navController = navController,

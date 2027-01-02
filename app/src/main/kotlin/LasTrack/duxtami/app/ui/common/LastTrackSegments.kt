@@ -7,10 +7,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,11 +34,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 
 /**
  * Fixed-width outer pill capsule whose inner segmented chips scroll horizontally.
@@ -53,6 +59,12 @@ internal fun LastTrackSegments(
     val trackColor = if (dark) scheme.surfaceContainer else scheme.surfaceContainerHighest
     val inactiveSegmentColor = if (dark) scheme.surfaceContainerHighest else scheme.surfaceContainerLow
     val scrollState = rememberScrollState()
+    val segmentRequesters = remember(labels) { List(labels.size) { BringIntoViewRequester() } }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    LaunchedEffect(selected, labels) {
+        segmentRequesters.getOrNull(selected)?.bringIntoView()
+    }
 
     Surface(
         modifier = modifier,
@@ -71,8 +83,10 @@ internal fun LastTrackSegments(
                         drawContent()
                         val fadePx = 18.dp.toPx().coerceAtMost(size.width * 0.15f)
                         if (fadePx > 0f && (scrollState.canScrollBackward || scrollState.canScrollForward)) {
-                            val startStop = if (scrollState.canScrollBackward) Color.Transparent else Color.Black
-                            val endStop = if (scrollState.canScrollForward) Color.Transparent else Color.Black
+                            val fadesLeft = if (rightToLeft) scrollState.canScrollForward else scrollState.canScrollBackward
+                            val fadesRight = if (rightToLeft) scrollState.canScrollBackward else scrollState.canScrollForward
+                            val startStop = if (fadesLeft) Color.Transparent else Color.Black
+                            val endStop = if (fadesRight) Color.Transparent else Color.Black
                             val startFrac = (fadePx / size.width).coerceIn(0f, 0.4f)
                             val endFrac = (1f - startFrac).coerceIn(0.6f, 1f)
                             drawRect(
@@ -122,7 +136,8 @@ internal fun LastTrackSegments(
                     Box(
                         modifier = Modifier
                             .widthIn(min = 54.dp, max = 168.dp)
-                            .height(40.dp)
+                            .heightIn(min = 48.dp)
+                            .bringIntoViewRequester(segmentRequesters[i])
                             .clip(segmentShape)
                             .background(bgColor)
                             .selectable(active, role = Role.Tab) { onSelect(i) }

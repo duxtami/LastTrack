@@ -8,14 +8,12 @@ internal enum class MapboxFailure(val description: String) {
 
 internal object MapboxRequests {
     private val status = Regex("""(?i)(?:^|http(?:/\d(?:\.\d)?)?|response(?: code)?|status(?: code)?|error|code)[\s:=]*(401|403|429)\b""")
-    private val blockedUntil = mutableMapOf<Int, Long>()
+    private val styleUri = Regex("mapbox://styles/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+")
+    private val blockedUntil = mutableMapOf<String, Long>()
 
     fun validToken(token: String) = token.startsWith("pk.") && token.length > 10 && token.none { it.isWhitespace() }
 
-    fun validStyleUri(uri: String): Boolean {
-        val trimmed = uri.trim()
-        return trimmed.isEmpty() || (trimmed.startsWith("mapbox://styles/") && trimmed.length > "mapbox://styles/".length + 2 && trimmed.none { it.isWhitespace() })
-    }
+    fun validStyleUri(uri: String) = validStyle(uri)
 
     fun tokenIssue(token: String): String? {
         val trimmed = token.trim()
@@ -28,6 +26,7 @@ internal object MapboxRequests {
             else -> null
         }
     }
+    fun validStyle(style: String) = style.isBlank() || styleUri.matches(style.trim())
 
     fun classify(message: String): MapboxFailure {
         val code = status.find(message)?.groupValues?.get(1)
@@ -40,11 +39,20 @@ internal object MapboxRequests {
         }
     }
 
+    @Synchronized
     fun limit(token: String, now: Long): Long {
-        if (remaining(token, now) == 0L) blockedUntil[token.hashCode()] = now + 60_000
+        blockedUntil.entries.removeAll { it.value <= now }
+        if (remaining(token, now) == 0L) blockedUntil[token] = now + 60_000
         return remaining(token, now)
     }
 
-    fun remaining(token: String, now: Long): Long =
-        (((blockedUntil[token.hashCode()] ?: 0L) - now + 999) / 1000).coerceAtLeast(0)
+    @Synchronized
+    fun remaining(token: String, now: Long): Long {
+        val deadline = blockedUntil[token] ?: return 0L
+        if (deadline <= now) {
+            blockedUntil.remove(token)
+            return 0L
+        }
+        return (deadline - now + 999) / 1000
+    }
 }

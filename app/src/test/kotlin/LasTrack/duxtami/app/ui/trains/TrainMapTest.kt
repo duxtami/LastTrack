@@ -48,6 +48,36 @@ class TrainMapTest {
         assertEquals(start, train.positionAt(updated.plusSeconds(1801)))
     }
 
+    @Test fun zoomedInTapSelectionFollowsTheMovingMarkerRatherThanItsPreviousStation() {
+        val train = network.trains.single().copy(segmentKm = 5.0)
+        val snapshot = network.copy(trains = listOf(train))
+        val now = updated.plusSeconds(30)
+        val displayed = train.positionAt(now)
+        assertEquals(train, snapshot.nearest(displayed.latitude, displayed.longitude, 13.0, now))
+        assertNull(snapshot.nearest(start.latitude, start.longitude, 13.0, now))
+        assertEquals(train, snapshot.nearest(start.latitude, start.longitude, 8.0, now))
+    }
+
+    @Test fun displayedMarkerAndHitTestShareTheSameZoomPolicy() {
+        val train = network.trains.single().copy(segmentKm = 5.0)
+        val snapshot = network.copy(trains = listOf(train))
+        val now = updated.plusSeconds(30)
+        for (zoom in listOf(8.99, 9.0, 13.0)) {
+            val position = train.mapPositionAt(now, animate = zoom >= 9.0)
+            assertEquals(train, snapshot.nearest(position.latitude, position.longitude, zoom, now))
+            if (zoom < 9.0) assertEquals(start, position) else assertTrue(position != start)
+        }
+    }
+
+    @Test fun staleTrainTapSelectionReturnsToTheLastReportedMarker() {
+        val train = network.trains.single().copy(segmentKm = 5.0)
+        val snapshot = network.copy(trains = listOf(train))
+        val estimate = train.positionAt(updated.plusSeconds(30))
+        val stale = updated.plusSeconds(1801)
+        assertEquals(train, snapshot.nearest(start.latitude, start.longitude, 13.0, stale))
+        assertNull(snapshot.nearest(estimate.latitude, estimate.longitude, 13.0, stale))
+    }
+
     @Test fun geoJsonKeepsRouteOrderAndRejectsOtherTrainsAndBrokenLines() {
         val payload = JSONObject("""{"type":"FeatureCollection","features":[
             {"geometry":{"type":"Point","coordinates":[80,20]}},
@@ -85,5 +115,13 @@ class TrainMapTest {
         assertEquals(start, TrainMotion(journey, emptyList()).positionAt(time)?.point)
         assertEquals(start, TrainMotion(journey, track).positionAt(updated.plusSeconds(1801))?.point)
         assertEquals(start, TrainMotion(journey, track.reversed()).positionAt(time)?.point)
+    }
+
+    @Test fun stationOnlyFallbackStaysStillAndEstimatedUntilAReportedPositionArrives() {
+        val stationReport = report.copy(estimated = true, stationLocationOnly = true)
+        val motion = TrainMotion(journey.copy(report = stationReport), track)
+        val position = motion.positionAt(updated.plusSeconds(90))!!
+        assertEquals(start, position.point)
+        assertTrue(position.estimated)
     }
 }

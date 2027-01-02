@@ -101,6 +101,9 @@
                 <data android:scheme="https" android:host="maps.app.goo.gl" />
                 <data android:scheme="https" android:host="maps.google.com" />
                 <data android:scheme="https" android:host="maps.google.co.in" />
+                <data android:scheme="https" android:host="maps.apple.com" />
+                <data android:scheme="https" android:host="openstreetmap.org" />
+                <data android:scheme="https" android:host="www.openstreetmap.org" />
             </intent-filter>
 
             <!-- Android combines data clauses within a filter, including all path constraints. -->

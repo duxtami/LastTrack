@@ -7,13 +7,12 @@ import LasTrack.duxtami.app.core.model.RouteRepository
 import LasTrack.duxtami.app.core.model.RouteSortOrder
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.ShareRequest
-import LasTrack.duxtami.app.core.model.SourceFormat
 import LasTrack.duxtami.app.ui.common.RouteActions
 import LasTrack.duxtami.app.ui.common.UiMessage
-import LasTrack.duxtami.app.ui.common.isRecordedTrack
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,16 +24,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-enum class HomeRouteFilter(val label: String) {
-    ALL("All"),
-    RECORDED("Recorded"),
-    IMPORTED("Imported"),
-    GPX("GPX"),
-    KML("KML"),
-    KMZ("KMZ"),
-    ON_MAP("On Map"),
-}
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -79,41 +68,26 @@ class HomeViewModel @Inject constructor(
         sortOrder,
     ) { list, filter, query, pinnedIds, sort ->
         if (list == null) return@combine null
-        val q = query.trim()
-        val filtered = list.filter { route ->
-            val matchesFilter = when (filter) {
-                HomeRouteFilter.ALL -> true
-                HomeRouteFilter.RECORDED -> isRecordedTrack(route)
-                HomeRouteFilter.IMPORTED -> !isRecordedTrack(route)
-                HomeRouteFilter.GPX -> route.format == SourceFormat.GPX
-                HomeRouteFilter.KML -> route.format == SourceFormat.KML
-                HomeRouteFilter.KMZ -> route.format == SourceFormat.KMZ
-                HomeRouteFilter.ON_MAP -> route.id in pinnedIds
-            }
-            val matchesQuery = q.isEmpty() ||
-                route.name.contains(q, ignoreCase = true) ||
-                route.fileName.contains(q, ignoreCase = true) ||
-                (route.description?.contains(q, ignoreCase = true) == true)
-            matchesFilter && matchesQuery
-        }
-        when (sort) {
-            RouteSortOrder.NEWEST -> filtered.sortedByDescending { it.importedAt }
-            RouteSortOrder.OLDEST -> filtered.sortedBy { it.importedAt }
-            RouteSortOrder.LONGEST -> filtered.sortedByDescending { it.stats.distanceMeters }
-            RouteSortOrder.SHORTEST -> filtered.sortedBy { it.stats.distanceMeters }
-            RouteSortOrder.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
-            RouteSortOrder.HIGHEST_GAIN -> filtered.sortedByDescending { it.stats.elevationGainMeters ?: -1.0 }
-        }
+        filterHomeRoutes(list, filter, query, pinnedIds, sort)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _geometries = MutableStateFlow<Map<String, RouteGeometry>>(emptyMap())
     val geometries: StateFlow<Map<String, RouteGeometry>> = _geometries.asStateFlow()
+    private val loadingGeometries = mutableSetOf<String>()
 
     fun loadGeometryIfNeeded(routeId: String) {
-        if (_geometries.value.containsKey(routeId)) return
+        if (_geometries.value.containsKey(routeId) || !loadingGeometries.add(routeId)) return
         viewModelScope.launch {
-            val geom = runCatching { repository.getRoutePoints(routeId) }.getOrNull() ?: return@launch
-            putGeometryBounded(routeId, geom)
+            try {
+                val geometry = repository.getRoutePoints(routeId) ?: return@launch
+                putGeometryBounded(routeId, geometry)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                return@launch
+            } finally {
+                loadingGeometries.remove(routeId)
+            }
         }
     }
 
@@ -174,7 +148,13 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val msg = actions.reverse(routeId)
             if (msg == UiMessage.REVERSED) {
-                val updated = runCatching { repository.getRoutePoints(routeId) }.getOrNull()
+                val updated = try {
+                    repository.getRoutePoints(routeId)
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    null
+                }
                 if (updated != null) {
                     putGeometryBounded(routeId, updated)
                 }

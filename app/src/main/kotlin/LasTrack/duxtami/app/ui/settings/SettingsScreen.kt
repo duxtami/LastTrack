@@ -85,6 +85,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
@@ -341,12 +342,12 @@ fun SettingsScreen(
                             ) {
                                 IconBadge(Icons.Filled.Layers, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                                 Column {
-                                    Text("Navigation tabs", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.setting_interface_style), style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            "Floating liquid glass or standard bottom bar"
+                                            stringResource(R.string.setting_interface_style_desc)
                                         } else {
-                                            "Translucent frosted bar (blur needs Android 12+) or standard"
+                                            stringResource(R.string.setting_interface_style_compat_desc)
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -376,7 +377,13 @@ fun SettingsScreen(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                         modifier = Modifier.weight(1f),
                                     ) {
-                                        Text(if (style == NavBarStyle.LIQUID_GLASS) "Liquid Glass" else "Normal", maxLines = 1)
+                                        Text(
+                                            stringResource(
+                                                if (style == NavBarStyle.LIQUID_GLASS) R.string.interface_style_liquid_glass
+                                                else R.string.interface_style_material,
+                                            ),
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
@@ -450,6 +457,14 @@ fun SettingsScreen(
                         checked = prefs.showMapPlaces,
                         shape = GroupedItemShapes.Middle,
                         onCheckedChange = { v -> viewModel.update { it.copy(showMapPlaces = v) } },
+                    )
+                    ExpressiveSwitchRow(
+                        icon = Icons.Filled.Train,
+                        title = stringResource(R.string.setting_show_live_trains),
+                        subtitle = stringResource(R.string.setting_show_live_trains_desc),
+                        checked = prefs.showLiveTrains,
+                        shape = GroupedItemShapes.Middle,
+                        onCheckedChange = { enabled -> viewModel.update { it.copy(showLiveTrains = enabled) } },
                     )
                     ExpressiveSwitchRow(
                         icon = Icons.Filled.FitScreen,

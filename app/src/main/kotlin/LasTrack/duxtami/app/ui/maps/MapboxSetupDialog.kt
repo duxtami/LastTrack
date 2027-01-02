@@ -1,5 +1,6 @@
 package LasTrack.duxtami.app.ui.maps
 
+import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.model.AppPreferences
 import android.content.ClipboardManager
 import android.content.Context
@@ -36,10 +37,10 @@ fun MapboxSetupDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var token by remember { mutableStateOf(preferences.mapboxAccessToken) }
+    val bundledToken = context.getString(R.string.mapbox_access_token).trim()
+    var token by remember { mutableStateOf(preferences.mapboxAccessToken.ifBlank { bundledToken }) }
     var style by remember { mutableStateOf(preferences.mapboxStyleUri) }
     var revealToken by remember { mutableStateOf(false) }
-
     val trimmedToken = token.trim()
     val trimmedStyle = style.trim()
     val tokenError = MapboxRequests.tokenIssue(trimmedToken)
@@ -63,12 +64,12 @@ fun MapboxSetupDialog(
                     visualTransformation = if (revealToken) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true,
                     isError = tokenError != null,
-                    supportingText = tokenError?.let { msg -> { Text(msg) } },
+                    supportingText = tokenError?.let { message -> { Text(message) } },
                     trailingIcon = {
                         Row {
                             IconButton(onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
                                 if (!pasted.isNullOrBlank()) token = pasted
                             }) {
                                 Icon(Icons.Filled.ContentPaste, contentDescription = "Paste token")
@@ -90,20 +91,19 @@ fun MapboxSetupDialog(
                     placeholder = { Text("mapbox://styles/username/style-id") },
                     singleLine = true,
                     isError = !validStyle,
-                    supportingText = if (!validStyle) {
-                        { Text("Must start with mapbox://styles/…") }
-                    } else {
-                        { Text("Leave blank to use built-in Mapbox Standard.") }
+                    supportingText = {
+                        Text(
+                            if (validStyle) "Leave blank to use built-in Mapbox Standard."
+                            else "Use the published mapbox://styles/username/style-id URI.",
+                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (preferences.mapboxAccessToken.isNotBlank()) {
-                    TextButton(
-                        onClick = {
-                            onSave("", "")
-                            onDismiss()
-                        },
-                    ) {
+                    TextButton(onClick = {
+                        onSave("", "")
+                        onDismiss()
+                    }) {
                         Text("Clear saved token", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -120,8 +120,6 @@ fun MapboxSetupDialog(
                 Text("Connect")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

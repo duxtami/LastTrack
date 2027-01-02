@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -115,18 +116,18 @@ fun rememberLastTrackGlassConfig(forceDarkBackdrop: Boolean? = null): GlassEffec
     return remember(isDark) {
         GlassEffectConfig(
             globalEnabled = true,
-            vibrancy = if (isDark) 1.3f else 1.2f,
+            vibrancy = 1f,
             blurRadius = 12f,
-            lensHeight = 0.40f,
-            lensAmount = 0.56f,
-            chromaticAberration = true,
+            lensHeight = 0.38f,
+            lensAmount = 0.52f,
+            chromaticAberration = false,
             depthEffect = true,
-            surfaceTintColor = if (isDark) Color(0xFF131820) else Color(0xFFFFFFFF),
-            surfaceOpacity = if (isDark) 0.34f else 0.42f,
+            surfaceTintColor = if (isDark) Color(0xFF1D2025) else Color(0xFFFDFDFD),
+            surfaceOpacity = if (isDark) 0.42f else 0.58f,
             highlightColor = Color.White,
-            highlightOpacity = if (isDark) 0.62f else 0.78f,
-            puckColor = if (isDark) Color.White else Color(0xFF0E1412),
-            puckOpacity = if (isDark) 0.12f else 0.08f,
+            highlightOpacity = if (isDark) 0.52f else 0.70f,
+            puckColor = if (isDark) Color.White else Color(0xFF141414),
+            puckOpacity = if (isDark) 0.20f else 0.12f,
         )
     }
 }
@@ -154,7 +155,7 @@ fun LastTrackGlassNavBar(
     val useGlass = glassConfig.isEnabledFor(GlassComponent.NAV_BAR)
     val useOpticalGlass = useGlass && isGlassAllowed() && isRenderEffectSupported() &&
         glassConfig.style != GlassStyle.TRANSPARENT
-    val isDark = forceDarkBackdrop ?: (MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+    val isDark = (if (useGlass) forceDarkBackdrop else null) ?: (MaterialTheme.colorScheme.surface.luminance() < 0.5f)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
     val pageBackdrop = LocalAppBackdrop.current
@@ -200,24 +201,38 @@ fun LastTrackGlassNavBar(
         }
     }
 
-    val activeInk = when (forceDarkBackdrop) {
+    val activeInk = when (if (useGlass) forceDarkBackdrop else null) {
         true -> Color.White
-        false -> Color(0xFF0E1412)
-        null -> if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+        false -> Color(0xFF121417)
+        null -> MaterialTheme.colorScheme.onSurface
     }
-    val inactiveInk = activeInk.copy(alpha = if (isDark) 0.70f else 0.62f)
-    val railTint = if (isDark) {
-        Color(0xFF10151C).copy(alpha = if (useOpticalGlass) 0.34f else 0.78f)
-    } else {
-        Color.White.copy(alpha = if (useOpticalGlass) 0.42f else 0.84f)
+    val inactiveInk = when (if (useGlass) forceDarkBackdrop else null) {
+        true -> Color(0xE6FFFFFF)
+        false -> Color(0xD9121417)
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val layerBBaseColor = if (isDark) Color(0xFF10151C) else Color(0xFFF3F6F5)
-    val lensTint = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+    val railColor = when {
+        !useGlass -> MaterialTheme.colorScheme.surfaceContainerHigh
+        glassConfig.surfaceTintColor.isSpecified -> glassConfig.surfaceTintColor
+        isDark -> Color(0xFF1D2025)
+        else -> Color(0xFFFDFDFD)
+    }
+    val railOpacity = glassConfig.surfaceOpacity.coerceIn(0f, 1f)
+    val railTint = railColor.copy(
+        alpha = when {
+            !useGlass -> 1f
+            !useOpticalGlass && glassConfig.style != GlassStyle.TRANSPARENT -> railOpacity.coerceAtLeast(0.86f)
+            else -> railOpacity
+        },
+    )
+    val layerBBaseColor = railColor
+    val lensColor = if (glassConfig.puckColor.isSpecified) glassConfig.puckColor else if (isDark) Color.White else Color.Black
+    val lensTint = lensColor.copy(alpha = glassConfig.puckOpacity.coerceIn(0f, 1f))
     val blurScale = glassResolutionScale(glassConfig.blurRadius)
     val blurPx = with(density) { glassConfig.blurRadius.dp.toPx() } * blurScale
     val railSaturation = glassSaturation(glassConfig.vibrancy)
     val pressedScale = NavBarRailHeight.value / (NavBarRailHeight.value - 8f)
-    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val useLensRefraction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassConfig.style == GlassStyle.LIQUID
 
     val railBackdrop = rememberLayerBackdrop()
 
@@ -292,11 +307,11 @@ fun LastTrackGlassNavBar(
                                 effects = {
                                     if (railSaturation != 1f) colorControls(saturation = railSaturation)
                                     if (blurPx > 0f) blur(blurPx)
-                                    if (supportsAgsl) {
+                                    if (useLensRefraction) {
                                         lens(
                                             refractionHeight = with(density) { 10.dp.toPx() } * blurScale,
                                             refractionAmount = with(density) { 16.dp.toPx() } * blurScale,
-                                            depthEffect = true,
+                                            depthEffect = glassConfig.depthEffect,
                                             chromaticAberration = false,
                                         )
                                     }
@@ -438,12 +453,12 @@ fun LastTrackGlassNavBar(
                                 effects = {
                                     val amount = liftState.value.coerceIn(0f, 1f)
                                     colorControls(saturation = 1.15f)
-                                    if (supportsAgsl) {
+                                    if (useLensRefraction) {
                                         lens(
                                             refractionHeight = with(density) { (10f + 16f * amount).dp.toPx() },
                                             refractionAmount = with(density) { (12f + 20f * amount).dp.toPx() },
-                                            depthEffect = true,
-                                            chromaticAberration = amount > 0.12f,
+                                            depthEffect = glassConfig.depthEffect,
+                                            chromaticAberration = glassConfig.chromaticAberration && amount > 0.12f,
                                         )
                                     }
                                 },
@@ -470,6 +485,11 @@ private fun GlassNavGlyphRow(
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         items.forEachIndexed { index, item ->
             val isSelected = selectedIndex == index
+            val iconScale by animateFloatAsState(
+                targetValue = if (isSelected) 1.06f else 1f,
+                animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
+                label = "glassTabIconScale_$index",
+            )
             val tint by animateColorAsState(
                 targetValue = if (isSelected) activeColor else inactiveColor,
                 animationSpec = tween(durationMillis = 180),
@@ -502,7 +522,10 @@ private fun GlassNavGlyphRow(
                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                         contentDescription = null,
                         tint = tint,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(22.dp).graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(

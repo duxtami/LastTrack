@@ -42,6 +42,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val mapProvider = stringPreferencesKey("map_provider")
         val basemap = stringPreferencesKey("basemap")
         val showMapPlaces = booleanPreferencesKey("show_map_places")
+        val showLiveTrains = booleanPreferencesKey("show_live_trains")
         val autoFit = booleanPreferencesKey("auto_fit")
         val startEnd = booleanPreferencesKey("start_end_markers")
         val waypoints = booleanPreferencesKey("show_waypoints")
@@ -103,6 +104,7 @@ class DataStorePreferencesRepository @Inject constructor(
                     }
                 }
                 prefs[Keys.showMapPlaces] = next.showMapPlaces
+                prefs[Keys.showLiveTrains] = next.showLiveTrains
                 prefs[Keys.autoFit] = next.autoFitRoute
                 prefs[Keys.startEnd] = next.showStartEndMarkers
                 prefs[Keys.waypoints] = next.showWaypoints
@@ -164,6 +166,7 @@ class DataStorePreferencesRepository @Inject constructor(
             basemapId = this[Keys.basemap] ?: d.basemapId,
             providerBasemaps = providerBasemaps,
             showMapPlaces = this[Keys.showMapPlaces] ?: d.showMapPlaces,
+            showLiveTrains = this[Keys.showLiveTrains] ?: d.showLiveTrains,
             autoFitRoute = this[Keys.autoFit] ?: d.autoFitRoute,
             showStartEndMarkers = this[Keys.startEnd] ?: d.showStartEndMarkers,
             showWaypoints = this[Keys.waypoints] ?: d.showWaypoints,

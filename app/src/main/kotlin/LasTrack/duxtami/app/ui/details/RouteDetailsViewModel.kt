@@ -14,6 +14,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,20 +61,29 @@ class RouteDetailsViewModel @Inject constructor(
 
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+    private var geometryJob: Job? = null
 
     init {
         refreshGeometry()
     }
 
     private fun refreshGeometry() {
-        viewModelScope.launch {
-            val geom = runCatching { repository.getRoutePoints(routeId) }.getOrNull()
-            _geometry.value = geom
-            _directionsPlan.value = geom?.let {
+        geometryJob?.cancel()
+        geometryJob = viewModelScope.launch {
+            val geometry = try {
+                repository.getRoutePoints(routeId)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                null
+            }
+            val directions = geometry?.let {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     RouteDirectionsEngine.buildPlan(it)
                 }
             }
+            _geometry.value = geometry
+            _directionsPlan.value = directions
         }
     }
 
@@ -100,14 +111,18 @@ class RouteDetailsViewModel @Inject constructor(
     fun export(uri: String) = viewModelScope.launch { _messages.send(actions.export(routeId, uri)) }
 
     fun delete(onDone: () -> Unit) = viewModelScope.launch {
-        preferences.update {
-            it.copy(
-                visibleRouteIds = it.visibleRouteIds - routeId,
-                activeRouteId = if (it.activeRouteId == routeId) null else it.activeRouteId,
-            )
-        }
         val result = actions.delete(routeId)
-        if (result == UiMessage.DELETED) onDone() else _messages.send(result)
+        if (result == UiMessage.DELETED) {
+            preferences.update {
+                it.copy(
+                    visibleRouteIds = it.visibleRouteIds - routeId,
+                    activeRouteId = if (it.activeRouteId == routeId) null else it.activeRouteId,
+                )
+            }
+            onDone()
+        } else {
+            _messages.send(result)
+        }
     }
 
     suspend fun prepareShare(): ShareRequest? =

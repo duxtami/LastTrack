@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -91,6 +97,18 @@ fun TrainsScreen(
 ) {
     val model: TrainsViewModel = hiltViewModel()
     val state = model.state
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, state.journey?.train?.number, state.journey?.originDate, state.journey?.report?.status) {
+        if (state.journey?.report?.status != "running") return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                val previous = model.state.journey ?: break
+                val elapsed = Instant.now().epochSecond - previous.checkedAt.epochSecond
+                if (elapsed >= 60) model.refreshJourney()
+                delay(if (elapsed >= 60) 60_000L else (60L - elapsed.coerceAtLeast(0)) * 1000L)
+            }
+        }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val uriHandler = LocalUriHandler.current
     var showDatePicker by remember { mutableStateOf(false) }

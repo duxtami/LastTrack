@@ -108,6 +108,7 @@ internal const val FULL_QUALITY_BLUR_DP = 14f
 val LocalGlassEffectConfig = staticCompositionLocalOf { GlassEffectConfig() }
 val LocalIsGlassNavBar = staticCompositionLocalOf { false }
 val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { LasTrack.duxtami.app.ui.glass.backdrop.backdrops.emptyBackdrop() }
+val LocalMapGlassBackdrop = staticCompositionLocalOf<((Backdrop?) -> Unit)?> { null }
 val LocalBackdropLoopBucket = staticCompositionLocalOf<(() -> Int)?> { null }
 
 @Composable
@@ -134,12 +135,10 @@ fun Modifier.liquidGlass(
     val fallback = !backdropAvailable || !isGlassAllowed() ||
         shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())
     val effectiveDark = surfaceTintColor.luminance() < 0.5f
-    val effectiveOpacity = if (fallback) {
-        (config.surfaceOpacity + 0.34f).coerceIn(0f, 0.88f)
-    } else {
-        config.surfaceOpacity.coerceIn(0f, 1f)
+    val opacity = config.surfaceOpacity.coerceIn(0f, 1f).let { requested ->
+        if (fallback && config.style != GlassStyle.TRANSPARENT) requested.coerceAtLeast(0.86f) else requested
     }
-    val surface = surfaceTintColor.copy(alpha = effectiveOpacity)
+    val surface = surfaceTintColor.copy(alpha = opacity)
     val rimColor = if (config.highlightColor.isSpecified) config.highlightColor else Color.White
     val rimAlpha = if (applyEdgeEffects && config.style == GlassStyle.LIQUID) highlightAlpha.coerceIn(0f, 1f) else 0f
     val surfaceBrush = remember(surface, rimColor, rimAlpha) {

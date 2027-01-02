@@ -10,6 +10,7 @@ import LasTrack.duxtami.app.core.model.AppPreferences
 import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.MapProviderId
+import LasTrack.duxtami.app.core.model.NavBarStyle
 import LasTrack.duxtami.app.core.model.PlaceCategory
 import LasTrack.duxtami.app.core.model.RouteGeometry
 import LasTrack.duxtami.app.core.model.RouteLineStyle
@@ -25,6 +26,7 @@ import LasTrack.duxtami.app.ui.details.maneuverIcon
 import LasTrack.duxtami.app.ui.glass.LocalAppBackdrop
 import LasTrack.duxtami.app.ui.glass.LocalGlassEffectConfig
 import LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar
+import LasTrack.duxtami.app.ui.glass.LocalMapGlassBackdrop
 import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.layerBackdrop
 import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import LasTrack.duxtami.app.ui.glass.isGlassAllowed
@@ -81,6 +83,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -163,6 +166,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -289,9 +293,14 @@ fun MapsScreen(
     val scope = rememberCoroutineScope()
     val isGlassNav = LocalIsGlassNavBar.current
     val recordingInset = if (isGlassNav) 92.dp else 16.dp
-    val useGlassPills = isGlassNav && LocalGlassEffectConfig.current.anyComponentEnabled
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val useGlassPills = state.preferences.navBarStyle == NavBarStyle.LIQUID_GLASS &&
+        LocalGlassEffectConfig.current.anyComponentEnabled
     val mapboxToken = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
+    val trainsEnabled = state.preferences.showLiveTrains && state.selectedAvailability is MapAvailability.Ready &&
+        (state.selected != MapProviderId.MAPBOX || MapboxRequests.validToken(mapboxToken))
+    val mapTrains = rememberMainMapTrains(trainsEnabled)
+    var trainViewport by remember(state.selected) { mutableStateOf<BoundingBox?>(null) }
 
     var showProviders by remember { mutableStateOf(false) }
     var showNavStepsSheet by remember { mutableStateOf(false) }
@@ -631,10 +640,25 @@ fun MapsScreen(
     }
 
     val mapContentBackdrop = rememberLayerBackdrop()
-    val useRealGlassOnMapPills = useGlassPills &&
+    val nativeMapGlassAllowed = useGlassPills && state.selected == MapProviderId.MAPBOX &&
         state.selectedAvailability is MapAvailability.Ready && isGlassAllowed()
+    val publishMapGlassBackdrop = LocalMapGlassBackdrop.current
 
     Box(modifier = Modifier.fillMaxSize()) {
+        val nativeMapBackdrop = if (nativeMapGlassAllowed && activeMapbox != null) {
+            MapboxGlassBackdrop(
+                controller = activeMapbox!!,
+                refreshKey = listOf(state.basemap?.id, state.routeGeometry, state.recordedPoints.lastOrNull(), replay.sample),
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else null
+        val activeMapBackdrop = nativeMapBackdrop ?: mapContentBackdrop
+        val useRealGlassOnMapPills = useGlassPills && state.selectedAvailability is MapAvailability.Ready &&
+            isGlassAllowed() && (state.selected != MapProviderId.MAPBOX || nativeMapBackdrop != null)
+        SideEffect { publishMapGlassBackdrop?.invoke(nativeMapBackdrop) }
+        DisposableEffect(publishMapGlassBackdrop) {
+            onDispose { publishMapGlassBackdrop?.invoke(null) }
+        }
         if (state.selectedAvailability is MapAvailability.Ready) {
             if (state.selected == MapProviderId.MAPBOX) {
                 val token = state.preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
@@ -696,7 +720,10 @@ fun MapsScreen(
                             onFallbackProvider = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) },
                             onCameraChanged = viewModel::onCameraMoved,
                             onAutoFitConsumed = viewModel::consumeAutoFit,
-                            onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
+                            onViewportChanged = { box, zoom ->
+                                trainViewport = box.takeIf { zoom >= 9.0 }
+                                viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces)
+                            },
                             onPoiClicked = { poi ->
                                 selectedPlace = SelectedMapPlace(poi.latitude, poi.longitude, poi.name,
                                     poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
@@ -710,9 +737,15 @@ fun MapsScreen(
                             },
                             onMapClicked = { latitude, longitude ->
                                 replay.close()
-                                inspectCoordinate(latitude, longitude)
+                                if (mapTrains.selectNearest(latitude, longitude, activeMapbox?.zoom ?: state.cameraState.zoom)) {
+                                    selectedPlace = null
+                                } else {
+                                    inspectCoordinate(latitude, longitude)
+                                }
                             },
-                        )
+                        ) { view ->
+                            if (trainsEnabled) MainMapboxTrains(view, mapTrains, trainViewport)
+                        }
                     }
                 }
             } else {
@@ -791,7 +824,11 @@ fun MapsScreen(
                                 suggestedCategory = place.category,
                             )
                         },
-                        onMapClicked = { lat, lon ->
+                        onMapClicked = mapClick@ { lat, lon ->
+                            if (mapTrains.selectNearest(lat, lon, activeMapView?.zoomLevelDouble ?: state.cameraState.zoom)) {
+                                selectedPlace = null
+                                return@mapClick
+                            }
                             val defaultTitle = String.format(Locale.US, "%.5f, %.5f", lat, lon)
                             selectedPlace = SelectedMapPlace(
                                 latitude = lat,
@@ -821,6 +858,7 @@ fun MapsScreen(
                             }
                         },
                     )
+                    if (trainsEnabled) activeMapView?.let { MainOsmMapTrains(it, mapTrains) }
                 }
             }
 
@@ -836,6 +874,12 @@ fun MapsScreen(
                 else -> MaterialTheme.colorScheme.primary
             }
             val topPillConfig = rememberLastTrackGlassConfig(forceDarkBackdrop = sampledTopDark)
+            val sidePillConfig = rememberLastTrackGlassConfig(forceDarkBackdrop = sampledBottomDark)
+            val sideContentColor = if (sampledBottomDark) Color.White else Color(0xFF141619)
+            val sideAccentColor = if (sampledBottomDark) Color(0xFF80E2CC) else Color(0xFF006B58)
+            val smallControlShape = MaterialTheme.shapes.medium
+            val largeControlShape = MaterialTheme.shapes.large
+            val glassControlElevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
             val pillColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
 
             @Composable
@@ -849,6 +893,21 @@ fun MapsScreen(
                 )
             }
 
+            @Composable
+            fun Modifier.mapFloatingGlass(shape: CornerBasedShape, selected: Boolean = false): Modifier {
+                if (!useGlassPills) return this
+                val config = if (selected) sidePillConfig.copy(
+                    surfaceTintColor = MaterialTheme.colorScheme.primaryContainer,
+                    surfaceOpacity = 0.64f,
+                ) else sidePillConfig
+                val base = if (useRealGlassOnMapPills) this else shadow(5.dp, shape, clip = false)
+                return base.liquidGlass(
+                    config = config,
+                    shape = shape,
+                    backdropAvailable = useRealGlassOnMapPills,
+                )
+            }
+
             // --- Top Expressive Map Controls Bar (Places pill hidden; works in background!) ---
             Column(
                 modifier = Modifier
@@ -858,7 +917,7 @@ fun MapsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CompositionLocalProvider(LocalAppBackdrop provides mapContentBackdrop) {
+                CompositionLocalProvider(LocalAppBackdrop provides activeMapBackdrop) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -953,6 +1012,8 @@ fun MapsScreen(
                         }
                     }
                 }
+
+                if (trainsEnabled) MainMapTrainStatus(mapTrains)
 
                 // Official Google Maps-style Turn-by-Turn Navigation Banner & Compact Route Pill
                 val activePlan = state.directionsPlan
@@ -1056,6 +1117,7 @@ fun MapsScreen(
             val bottomControls = if (expanded) dashboardHeight + 8.dp else 72.dp
             // --- Right Map Controls ---
             if (!replay.isActive) {
+            CompositionLocalProvider(LocalAppBackdrop provides activeMapBackdrop) {
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -1074,10 +1136,17 @@ fun MapsScreen(
                             if (!state.preferences.map3d) viewModel.toggle3d()
                         } else showMapboxSetup = true
                     },
-                    containerColor = if (is3dActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.semantics {
-                        contentDescription = if (is3dActive) "Switch to 2D map" else "Toggle 3D map (Mapbox)"
-                    },
+                    containerColor = if (useGlassPills) Color.Transparent else if (is3dActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (useGlassPills) {
+                        if (is3dActive) MaterialTheme.colorScheme.onPrimaryContainer else sideContentColor
+                    } else if (is3dActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(),
+                    modifier = Modifier
+                        .mapFloatingGlass(smallControlShape, selected = is3dActive)
+                        .semantics {
+                            contentDescription = if (is3dActive) "Switch to 2D map" else "Toggle 3D map (Mapbox)"
+                        },
                 ) {
                     Text(if (is3dActive) "2D" else "3D", fontWeight = FontWeight.Bold)
                 }
@@ -1089,36 +1158,44 @@ fun MapsScreen(
                             activeMapView?.setMapOrientation(0.0f, true)
                             activeMapbox?.resetNorth()
                         },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        elevation = FloatingActionButtonDefaults.elevation(3.dp),
+                        containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = smallControlShape,
+                        elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(3.dp),
+                        modifier = Modifier.mapFloatingGlass(smallControlShape),
                     ) {
-                        Icon(Icons.Filled.Explore, contentDescription = "Reset North", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Explore, contentDescription = "Reset North", tint = if (useGlassPills) sideAccentColor else MaterialTheme.colorScheme.primary)
                     }
                 }
 
                 SmallFloatingActionButton(
                     onClick = { showSpeedometer = true },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    elevation = FloatingActionButtonDefaults.elevation(3.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (useGlassPills) sideAccentColor else MaterialTheme.colorScheme.primary,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(3.dp),
+                    modifier = Modifier.mapFloatingGlass(smallControlShape),
                 ) {
                     Icon(Icons.Filled.Speed, contentDescription = "Speedometer & HUD")
                 }
 
                 SmallFloatingActionButton(
                     onClick = { showParkBikeDialog = true },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    elevation = FloatingActionButtonDefaults.elevation(3.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = if (useGlassPills) sideContentColor else MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(3.dp),
+                    modifier = Modifier.mapFloatingGlass(smallControlShape),
                 ) {
                     Icon(Icons.Filled.DirectionsBike, contentDescription = "Park Bike")
                 }
 
                 SmallFloatingActionButton(
                     onClick = { animateToCurrentLocation() },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    elevation = FloatingActionButtonDefaults.elevation(3.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (useGlassPills) sideAccentColor else MaterialTheme.colorScheme.primary,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(3.dp),
+                    modifier = Modifier.mapFloatingGlass(smallControlShape),
                 ) {
                     Icon(Icons.Filled.MyLocation, contentDescription = "My Live Location")
                 }
@@ -1127,17 +1204,22 @@ fun MapsScreen(
                     if (!replay.isActive && state.recordingStatus == RecordingStatus.IDLE && !state.isNavigating) {
                         SmallFloatingActionButton(
                             onClick = ::requestReplay,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (useGlassPills) sideContentColor else MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = smallControlShape,
+                            elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(),
+                            modifier = Modifier.mapFloatingGlass(smallControlShape),
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = "Replay journey")
                         }
                     }
                     FloatingActionButton(
                         onClick = { activeMapView?.let { map -> fitRoute(map, state.routeGeometry) }; activeMapbox?.fit(state.routeGeometry) },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        elevation = FloatingActionButtonDefaults.elevation(4.dp),
-                        modifier = Modifier.size(44.dp),
+                        containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (useGlassPills) sideAccentColor else MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = largeControlShape,
+                        elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(4.dp),
+                        modifier = Modifier.size(44.dp).mapFloatingGlass(largeControlShape),
                     ) {
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = stringResource(R.string.fit_route), modifier = Modifier.size(20.dp))
                     }
@@ -1145,19 +1227,26 @@ fun MapsScreen(
 
                 SmallFloatingActionButton(
                     onClick = { activeMapView?.controller?.zoomIn(); activeMapbox?.zoomBy(1.0) },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    elevation = FloatingActionButtonDefaults.elevation(2.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (useGlassPills) sideContentColor else MaterialTheme.colorScheme.onSurface,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(2.dp),
+                    modifier = Modifier.mapFloatingGlass(smallControlShape),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Zoom In")
                 }
 
                 SmallFloatingActionButton(
                     onClick = { activeMapView?.controller?.zoomOut(); activeMapbox?.zoomBy(-1.0) },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    elevation = FloatingActionButtonDefaults.elevation(2.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (useGlassPills) sideContentColor else MaterialTheme.colorScheme.onSurface,
+                    shape = smallControlShape,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(2.dp),
+                    modifier = Modifier.mapFloatingGlass(smallControlShape),
                 ) {
                     Icon(Icons.Filled.Remove, contentDescription = "Zoom Out")
                 }
+            }
             }
             }
 
@@ -1900,24 +1989,27 @@ fun MapsScreen(
             // --- Idle Recording FAB ---
             val isRecordingActive = state.recordingStatus != RecordingStatus.IDLE
             if (!isRecordingActive && selectedPlace == null && !state.isNavigating && !replay.isActive) {
+                CompositionLocalProvider(LocalAppBackdrop provides activeMapBackdrop) {
                 FloatingActionButton(
                     onClick = { checkAndStartRecording() },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    elevation = FloatingActionButtonDefaults.elevation(6.dp),
+                    containerColor = if (useGlassPills) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (useGlassPills) sideContentColor else MaterialTheme.colorScheme.onPrimaryContainer,
+                    elevation = if (useGlassPills) glassControlElevation else FloatingActionButtonDefaults.elevation(6.dp),
                     shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(end = 16.dp, bottom = recordingInset)
-                        .size(56.dp),
+                        .size(56.dp)
+                        .mapFloatingGlass(CircleShape),
                 ) {
                     Icon(
                         Icons.Filled.FiberManualRecord,
                         contentDescription = "Start Recording",
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = if (useGlassPills && sampledBottomDark) Color(0xFFFFB4AB) else MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(26.dp),
                     )
+                }
                 }
             }
 
@@ -1951,19 +2043,21 @@ fun MapsScreen(
                 if (state.isRecordingMinimized) {
                     val distText = Formatters.distance(stats.distanceMeters)
                     val timeText = Formatters.duration(stats.durationMillis)
+                    CompositionLocalProvider(LocalAppBackdrop provides activeMapBackdrop) {
                     Surface(
                         onClick = { viewModel.setRecordingMinimized(false) },
                         shape = CircleShape,
-                        color = if (state.recordingStatus == RecordingStatus.RECORDING) {
+                        color = if (useGlassPills) Color.Transparent else if (state.recordingStatus == RecordingStatus.RECORDING) {
                             MaterialTheme.colorScheme.errorContainer
                         } else {
                             MaterialTheme.colorScheme.secondaryContainer
                         },
-                        shadowElevation = 10.dp,
+                        shadowElevation = if (useGlassPills) 0.dp else 10.dp,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .navigationBarsPadding()
-                            .padding(end = 16.dp, bottom = recordingInset),
+                            .padding(end = 16.dp, bottom = recordingInset)
+                            .mapFloatingGlass(CircleShape),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1983,7 +2077,7 @@ fun MapsScreen(
                                 text = "$distText · $timeText",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = if (state.recordingStatus == RecordingStatus.RECORDING) {
+                                color = if (useGlassPills) sideContentColor else if (state.recordingStatus == RecordingStatus.RECORDING) {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSecondaryContainer
@@ -1991,6 +2085,7 @@ fun MapsScreen(
                                 maxLines = 1,
                             )
                         }
+                    }
                     }
                 } else {
                 Surface(

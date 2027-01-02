@@ -1384,7 +1384,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                         .clip(shapes.tabShape)
                         .semantics {
                             role = androidx.compose.ui.semantics.Role.Tab
-                            selected = index == currentIndex
+                            selected = isSelected
                         }
                         .tapClickable(
                             indication = tab.indication?.invoke(),
@@ -1534,7 +1534,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                                         // Dispersion is a drag-only flourish. It costs a
                                         // second, heavier shader, so a puck sitting still
                                         // should not be paying for it.
-                                        chromaticAberration = progress > 0.01f
+                                        chromaticAberration = glassConfig.chromaticAberration && progress > 0.01f
                                     )
                                 }
                             },
@@ -1592,7 +1592,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                             // read as a detached grey blob mid-gooey over content).
                             // All press motion lives in the scale + shadow ramp.
                             .background(
-                                MaterialTheme.colorScheme.surfaceContainerHighest,
+                                puckWash.copy(alpha = puckRestAlpha),
                                 shapes.tabShape
                             )
                             .clip(shapes.tabShape)

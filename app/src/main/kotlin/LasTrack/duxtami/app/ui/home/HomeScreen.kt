@@ -421,13 +421,13 @@ fun HomeScreen(
                             actionLabel = when {
                                 searchQuery.isNotBlank() -> "Clear search"
                                 selectedFilter == HomeRouteFilter.RECORDED -> "Open map"
-                                selectedFilter == HomeRouteFilter.ON_MAP -> null
+                                !allRoutes.isNullOrEmpty() && selectedFilter != HomeRouteFilter.ALL -> "Show all routes"
                                 else -> stringResource(R.string.import_route)
                             },
                             onAction = when {
                                 searchQuery.isNotBlank() -> ({ viewModel.setSearchQuery("") })
                                 selectedFilter == HomeRouteFilter.RECORDED -> onOpenMapRecord
-                                selectedFilter == HomeRouteFilter.ON_MAP -> null
+                                !allRoutes.isNullOrEmpty() && selectedFilter != HomeRouteFilter.ALL -> ({ viewModel.selectFilter(HomeRouteFilter.ALL) })
                                 else -> onImportClick
                             },
                         )

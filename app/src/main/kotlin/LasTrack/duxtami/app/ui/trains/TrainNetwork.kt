@@ -11,13 +11,15 @@ import kotlin.math.sin
 
 internal data class TrainNetwork(val updatedAt: Instant?, val trains: List<NetworkTrain>)
 
-internal fun TrainNetwork.nearest(latitude: Double, longitude: Double, zoom: Double): NetworkTrain? {
-    val now = Instant.now()
+internal fun NetworkTrain.mapPositionAt(now: Instant, animate: Boolean): TrainCoordinates =
+    if (animate) positionAt(now) else coordinates
+
+internal fun TrainNetwork.nearest(latitude: Double, longitude: Double, zoom: Double, now: Instant = Instant.now()): NetworkTrain? {
     val scale = cos(Math.toRadians(latitude))
     var radius = 22.0 * 360.0 * scale / (512.0 * 2.0.pow(zoom))
     var nearest: NetworkTrain? = null
     for (train in trains) {
-        val position = if (zoom >= 9.0) train.positionAt(now) else train.coordinates
+        val position = train.mapPositionAt(now, animate = zoom >= 9.0)
         val distance = hypot(position.latitude - latitude, (position.longitude - longitude) * scale)
         if (distance < radius) {
             nearest = train

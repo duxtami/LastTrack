@@ -72,20 +72,20 @@ internal fun TrainLiveMap(
     val journey = state.journey
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var controller by remember { mutableStateOf<MapboxController?>(null) }
-    var viewport by remember { mutableStateOf<BoundingBox?>(null) }
+    var viewport by remember(journey?.train?.number) { mutableStateOf<BoundingBox?>(null) }
     var network by remember { mutableStateOf<TrainNetwork?>(null) }
-    var route by remember { mutableStateOf<List<TrainCoordinates>?>(null) }
-    var selected by remember { mutableStateOf<NetworkTrain?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var route by remember(journey?.train?.number) { mutableStateOf<List<TrainCoordinates>?>(null) }
+    var selected by remember(journey?.train?.number) { mutableStateOf<NetworkTrain?>(null) }
+    var error by remember(journey?.train?.number) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(lifecycle, journey?.train?.number, retry) {
+    LaunchedEffect(lifecycle, journey?.train?.number, journey?.originDate, retry) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 busy = true
                 try {
                     if (journey == null) {
-                        val snapshot = model.trainNetwork(retry != 0 && error != null)
+                        val snapshot = model.trainNetwork(retry != 0)
                         network = snapshot
                         selected = selected?.let { previous ->
                             snapshot.trains.find { it.number == previous.number && it.originDate == previous.originDate }
@@ -106,24 +106,13 @@ internal fun TrainLiveMap(
             }
         }
     }
-    LaunchedEffect(lifecycle, journey?.train?.number, journey?.report?.status) {
-        if (journey?.report?.status != "running") return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
-                val previous = model.state.journey ?: break
-                val elapsed = Instant.now().epochSecond - previous.checkedAt.epochSecond
-                if (elapsed >= 60) model.refreshJourney()
-                delay(if (elapsed >= 60) 60_000L else (60L - elapsed.coerceAtLeast(0)) * 1000L)
-            }
-        }
-    }
     val motion = remember(journey, route) { journey?.let { TrainMotion(it, route.orEmpty()) } }
     val initial = remember { journey?.report?.coordinates?.let { MapCameraState(it.latitude, it.longitude, 13.0) } ?: MapCameraState(zoom = 4.6) }
     val picked = selected
     val displayed = motion?.positionAt(Instant.now())
     val center = displayed?.point ?: picked?.positionAt(Instant.now())
-    LaunchedEffect(controller, route, picked?.number, picked?.originDate) {
-        if (center != null && (picked != null || route != null)) controller?.move(center.latitude, center.longitude, 13.0)
+    LaunchedEffect(controller, route, journey?.train?.number, journey?.originDate, picked?.number, picked?.originDate) {
+        if (center != null) controller?.move(center.latitude, center.longitude, 13.0)
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -140,7 +129,7 @@ internal fun TrainLiveMap(
                     if (journey == null) selected = network?.nearest(latitude, longitude, controller?.zoom ?: initial.zoom)
                 },
             ) { view ->
-                TrainLayers(view, network, viewport, route.orEmpty(), motion, picked)
+                TrainLayers(view, network.takeIf { journey == null }, viewport, route.orEmpty(), motion, picked)
             }
             if (center != null) FilledTonalIconButton(
                 onClick = {
@@ -182,7 +171,10 @@ internal fun TrainLiveMap(
                     Text("${if (picked.live) "Position may be estimated" else "Last known position"} · ${trainUpdatedText(picked.observedAt)}", style = MaterialTheme.typography.bodySmall)
                 }
                 network != null -> {
-                    Text("${network?.trains?.size} trains · ${trainUpdatedText(network?.updatedAt)}", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${network?.trains?.size} trains · ${trainUpdatedText(network?.updatedAt)}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(enabled = !busy, onClick = { retry++ }) { Text("Refresh") }
+                    }
                     Text("Locations between reports are estimates.", style = MaterialTheme.typography.bodySmall)
                 }
                 busy -> Text("Loading train positions…")

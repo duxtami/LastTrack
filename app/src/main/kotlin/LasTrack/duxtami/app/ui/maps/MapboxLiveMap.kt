@@ -1,6 +1,8 @@
 package LasTrack.duxtami.app.ui.maps
 
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import com.mapbox.maps.MapInitOptions
 import androidx.compose.runtime.key
 import kotlinx.coroutines.delay
@@ -18,11 +20,13 @@ import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -76,16 +80,36 @@ import com.mapbox.maps.plugin.scalebar.scalebar
 import org.osmdroid.util.BoundingBox
 
 class MapboxController(private val view: MapView) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     internal var replayActive = false
-    internal var isDisposed = false
     internal var onCameraInteraction: (() -> Unit)? = null
+    internal var disposed = false
     val center: Point get() = view.mapboxMap.cameraState.center
     val zoom: Double get() = view.mapboxMap.cameraState.zoom
     val bearing: Double get() = view.mapboxMap.cameraState.bearing
     val pitch: Double get() = view.mapboxMap.cameraState.pitch
 
+    fun snapshot(onSnapshot: (Bitmap?) -> Unit) {
+        if (disposed || !view.isAttachedToWindow || view.width == 0 || view.height == 0) {
+            onSnapshot(null)
+            return
+        }
+        runCatching {
+            view.snapshot { bitmap ->
+                mainHandler.post {
+                    if (disposed) {
+                        bitmap?.recycle()
+                        onSnapshot(null)
+                    } else {
+                        onSnapshot(bitmap)
+                    }
+                }
+            }
+        }.onFailure { onSnapshot(null) }
+    }
+
     fun move(latitude: Double, longitude: Double, zoom: Double = 17.0) {
-        if (isDisposed) return
+        if (disposed) return
         onCameraInteraction?.invoke()
         runCatching {
             view.mapboxMap.easeTo(
@@ -96,7 +120,7 @@ class MapboxController(private val view: MapView) {
     }
 
     fun zoomBy(amount: Double) {
-        if (isDisposed) return
+        if (disposed) return
         onCameraInteraction?.invoke()
         runCatching {
             view.mapboxMap.easeTo(
@@ -107,7 +131,7 @@ class MapboxController(private val view: MapView) {
     }
 
     fun resetNorth() {
-        if (isDisposed) return
+        if (disposed) return
         onCameraInteraction?.invoke()
         runCatching {
             view.mapboxMap.easeTo(
@@ -118,10 +142,11 @@ class MapboxController(private val view: MapView) {
     }
 
     fun fit(geometry: RouteGeometry?) {
+        if (disposed) return
         val points = geometry?.segments.orEmpty().flatMap { segment -> segment.points().map { Point.fromLngLat(it.longitude, it.latitude) }.toList() }
-        if (points.isEmpty() || isDisposed) return
+        if (points.isEmpty()) return
         view.post {
-            if (!replayActive && !isDisposed) {
+            if (!replayActive && !disposed) {
                 runCatching {
                     val cam = view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null)
                     view.mapboxMap.setCamera(cam)
@@ -205,6 +230,7 @@ fun MapboxLiveMap(
     val clickCallback by rememberUpdatedState(onMapClicked)
     val poiCallback by rememberUpdatedState(onPoiClicked)
     val savedCallback by rememberUpdatedState(onSavedPlaceClicked)
+    val createdCallback by rememberUpdatedState(onCreated)
     val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
     val effectiveMap3d = preferences.map3d || replaySample != null && replayCameraMode != ReplayCameraMode.TOP
     val currentMap3d by rememberUpdatedState(effectiveMap3d)
@@ -254,6 +280,7 @@ fun MapboxLiveMap(
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
+    var styleLoading by remember(mapView) { mutableStateOf(false) }
     val defaultPrefetch = remember(mapView) { mapView.mapboxMap.getPrefetchZoomDelta() }
     var cooldown by remember(mapView) { mutableStateOf(0L) }
     LaunchedEffect(cooldown) {
@@ -277,6 +304,8 @@ fun MapboxLiveMap(
         apply3dIfNeeded(style, currentMap3d)
         replayRenderer.onStyleLoaded()
         styleRevision += 1
+        styleLoading = false
+        if (loadingError == MapboxFailure.NETWORK) loadingError = null
     }
 
     DisposableEffect(mapView, lifecycleOwner) {
@@ -311,8 +340,8 @@ fun MapboxLiveMap(
     }
 
     DisposableEffect(mapView) {
-        controller.isDisposed = false
-        onCreated(controller)
+        controller.disposed = false
+        createdCallback(controller)
         replayRenderer.start()
         controller.onCameraInteraction = replayRenderer::onCameraInteraction
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
@@ -342,10 +371,14 @@ fun MapboxLiveMap(
             if (failure == MapboxFailure.LIMIT) {
                 cooldown = MapboxRequests.limit(token, SystemClock.elapsedRealtime())
             }
+            styleLoading = false
             if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
                 AppLogger.w("Mapbox", "Load failed: $failure ($errorType): ${event.message}")
                 loadingError = failure
             }
+        }
+        val loadedSubscription = mapView.mapboxMap.subscribeMapLoaded {
+            if (!mapDisposed && loadingError == MapboxFailure.NETWORK) loadingError = null
         }
         onDispose {
             if (mapStarted) {
@@ -353,7 +386,7 @@ fun MapboxLiveMap(
                 runCatching { mapView.onStop() }
             }
             mapDisposed = true
-            controller.isDisposed = true
+            controller.disposed = true
             replayRenderer.dispose()
             controller.onCameraInteraction = null
             runCatching {
@@ -362,6 +395,7 @@ fun MapboxLiveMap(
             }
             runCatching { idleSubscription.cancel() }
             runCatching { errorSubscription.cancel() }
+            runCatching { loadedSubscription.cancel() }
             runCatching { layers?.dispose() }
             runCatching { mapView.onDestroy() }
         }
@@ -383,21 +417,34 @@ fun MapboxLiveMap(
         }
         val styleKey = "$styleUri|$retryCount"
         if (lastLoadedStyleKey == styleKey) return@LaunchedEffect
-        lastLoadedStyleKey = styleKey
         cooldown = MapboxRequests.remaining(token, SystemClock.elapsedRealtime())
         if (cooldown > 0L) {
             loadingError = MapboxFailure.LIMIT
+            styleLoading = false
             return@LaunchedEffect
         }
+        lastLoadedStyleKey = styleKey
         mapView.mapboxMap.setPrefetchZoomDelta(if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) 0 else defaultPrefetch)
         loadingError = null
         currentStyleLoaded = false
         styleLoadGeneration += 1
         val generation = styleLoadGeneration
+        styleLoading = true
 
-        mapView.mapboxMap.loadStyle(styleUri) { style ->
-            if (mapDisposed || lastLoadedStyleKey != styleKey || styleLoadGeneration != generation) return@loadStyle
-            installStyle(style)
+        try {
+            mapView.mapboxMap.loadStyle(styleUri) { style ->
+                if (mapDisposed || lastLoadedStyleKey != styleKey || styleLoadGeneration != generation) return@loadStyle
+                installStyle(style)
+            }
+        } catch (failure: Exception) {
+            styleLoading = false
+            loadingError = MapboxRequests.classify(failure.message.orEmpty())
+            AppLogger.w("Mapbox", "Style initialization failed")
+        }
+        delay(25_000L)
+        if (!mapDisposed && styleLoading && styleLoadGeneration == generation) {
+            styleLoading = false
+            loadingError = MapboxFailure.NETWORK
         }
     }
 
@@ -646,6 +693,18 @@ fun MapboxLiveMap(
 
     Box(modifier) {
         key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) }
+        if (styleLoading && loadingError == null) {
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = MaterialTheme.shapes.large,
+                tonalElevation = 6.dp,
+            ) {
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator()
+                    Text("Loading Mapbox…", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
         if (styleRevision > 0) key(mapView, styleRevision) { mapOverlay(mapView) }
         loadingError?.let { message ->
             val colorScheme = MaterialTheme.colorScheme
@@ -664,9 +723,7 @@ fun MapboxLiveMap(
                         color = colorScheme.onErrorContainer,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (message == MapboxFailure.AUTH) {
-                            TextButton(onClick = onSetup) { Text("Check token") }
-                        } else {
+                        if (message != MapboxFailure.AUTH) {
                             TextButton(enabled = cooldown == 0L, onClick = {
                                 retryCount += 1
                                 loadingError = null
@@ -675,6 +732,7 @@ fun MapboxLiveMap(
                         onFallbackProvider?.let { switch ->
                             TextButton(onClick = switch) { Text("Google Maps") }
                         }
+                        TextButton(onClick = onSetup) { Text("Mapbox settings") }
                     }
                 }
             }

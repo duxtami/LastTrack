@@ -92,6 +92,7 @@ data class AppPreferences(
     val basemapId: String = DEFAULT_BASEMAP_ID,
     val providerBasemaps: Map<MapProviderId, String> = emptyMap(),
     val showMapPlaces: Boolean = true,
+    val showLiveTrains: Boolean = true,
     val autoFitRoute: Boolean = true,
     val showStartEndMarkers: Boolean = true,
     val showWaypoints: Boolean = true,

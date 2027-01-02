@@ -2,9 +2,17 @@ package LasTrack.duxtami.app.core.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CoordinateParserTest {
+    @Test fun encodedGoogleTargetsCannotFallBackToCameraCoordinates() {
+        assertNull(CoordinateParser.parse("https://maps.google.com/maps/@28.5,77.1,15z?%71=Cafe"))
+        val parsed = CoordinateParser.parse("https://maps.google.com/maps/@28.5,77.1,15z?%71=28.6,77.2")!!
+        assertEquals(28.6, parsed.latitude, 0.00001)
+        assertEquals(77.2, parsed.longitude, 0.00001)
+    }
+
     @Test fun choosesPlaceCoordinatesOverCameraCenter() {
         val parsed = CoordinateParser.parse("https://www.google.com/maps/place/Test/@28.5,77.1,15z/data=!3d28.6129!4d77.2295")!!
         assertEquals(28.6129, parsed.latitude, 0.00001)
@@ -148,5 +156,78 @@ class CoordinateParserTest {
         val india = CoordinateParser.parse("https://maps.google.co.in/?q=22.48039,88.34567")!!
         assertEquals(22.48039, india.latitude, 0.0001)
         assertEquals(88.34567, india.longitude, 0.0001)
+    }
+
+    @Test fun appleMapsCoordinatesAndDestinationsImportWithoutNetwork() {
+        val place = CoordinateParser.resolve(
+            "https://maps.apple.com/place?coordinate=28.6129%2C77.2295&name=India+Gate&ll=1,2",
+        ) { throw AssertionError("Offline Apple Maps links must not request redirects") }!!
+        assertEquals(28.6129, place.latitude, 0.00001)
+        assertEquals(77.2295, place.longitude, 0.00001)
+        assertEquals("India Gate", place.suggestedName)
+        val destination = CoordinateParser.parse("https://maps.apple.com/?saddr=Current+Location&daddr=19.0760,72.8777&ll=1,2")!!
+        assertEquals(19.0760, destination.latitude, 0.00001)
+        assertEquals(72.8777, destination.longitude, 0.00001)
+        val query = CoordinateParser.parse("https://maps.apple.com/?q=28.6,77.2&ll=1,2")!!
+        assertEquals(28.6, query.latitude, 0.00001)
+        assertEquals(77.2, query.longitude, 0.00001)
+        assertNotNull(CoordinateParser.parse("https://maps.apple.com/?ll=28.6,77.2"))
+    }
+
+    @Test fun openStreetMapMarkerWinsOverViewportAndPlainViewportImportsOffline() {
+        val marked = CoordinateParser.resolve("https://www.openstreetmap.org/?mlat=28.6129&mlon=77.2295#map=15/1/2") {
+            throw AssertionError("Offline OpenStreetMap links must not request redirects")
+        }!!
+        assertEquals(28.6129, marked.latitude, 0.00001)
+        assertEquals(77.2295, marked.longitude, 0.00001)
+        val viewport = CoordinateParser.resolve("https://openstreetmap.org/#map=12/-33.8688/151.2093") {
+            throw AssertionError("Offline OpenStreetMap links must not request redirects")
+        }!!
+        assertEquals(-33.8688, viewport.latitude, 0.00001)
+        assertEquals(151.2093, viewport.longitude, 0.00001)
+    }
+
+    @Test fun externalMapImportRejectsAmbiguousTargetsAndSpoofedHosts() {
+        for (input in listOf(
+            "http://maps.apple.com/?ll=1,2",
+            "https://maps.apple.com.evil.org/?ll=1,2",
+            "https://maps.apple.com@localhost/?ll=1,2",
+            "https://maps.apple.com:8443/?ll=1,2",
+            "https://maps.apple.com/?ll=1,2&ll=3,4",
+            "https://maps.apple.com/?daddr=Cafe&ll=1,2",
+            "https://maps.apple.com/?q=Cafe&ll=1,2",
+            "https://maps.apple.com/?auid=12345&ll=1,2",
+            "https://maps.apple.com/place?coordinate=91,2&ll=1,2",
+            "https://openstreetmap.org/?mlat=1#map=15/3/4",
+            "https://openstreetmap.org/?mlat=1&mlat=2&mlon=3#map=15/3/4",
+            "https://openstreetmap.org/?mlat=NaN&mlon=2",
+            "https://openstreetmap.org/?mlat=1&mlon=181",
+            "https://openstreetmap.org/?query=Cafe#map=15/1/2",
+            "https://openstreetmap.org/directions?route=1,2;3,4#map=15/1/2",
+            "https://openstreetmap.org/node/123#map=15/1/2",
+            "https://openstreetmap.org.evil.org/?mlat=1&mlon=2",
+        )) {
+            assertEquals(input, null, CoordinateParser.resolve(input) { throw AssertionError("Unexpected request") })
+        }
+    }
+
+    @Test fun geoCoordinatesRetainTheirPinWithZoomAndUncertaintyParameters() {
+        val point = CoordinateParser.parse("geo:28.6129,77.2295;u=12?z=17")!!
+        assertEquals(28.6129, point.latitude, 0.00001)
+        assertEquals(77.2295, point.longitude, 0.00001)
+        assertEquals(point, CoordinateParser.parse("geo:28.6129,77.2295?z=17"))
+        assertEquals(null, CoordinateParser.parse("geo:0,0?q=Cafe&z=17"))
+        assertEquals(null, CoordinateParser.parse("geo:1,2?q=3,4&q=5,6"))
+        assertEquals(null, CoordinateParser.parse("geo:91,2?z=17"))
+    }
+
+    @Test fun encodedGeoTargetNamesNeverFallBackToThePlaceholderCoordinates() {
+        val point = CoordinateParser.parse("geo:0,0?%71=28.6%2C77.2")!!
+        assertEquals(28.6, point.latitude, 0.00001)
+        assertEquals(77.2, point.longitude, 0.00001)
+        assertEquals(null, CoordinateParser.parse("geo:0,0?%71=Cafe"))
+        assertEquals(null, CoordinateParser.parse("geo:0,0?%71=28.6,77.2&q=19.1,72.8"))
+        assertEquals(null, CoordinateParser.parse("geo:0,0?%71=28.6,77.2&%71=19.1,72.8"))
+        assertEquals(null, CoordinateParser.parse("geo:0,0?%71=91,77.2"))
     }
 }

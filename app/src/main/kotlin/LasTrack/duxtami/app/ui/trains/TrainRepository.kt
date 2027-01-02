@@ -267,17 +267,21 @@ internal class TrainRepository {
             root.has("rescheduled_info") && !root.isNull("rescheduled_info") -> "A rescheduling notice is attached to this run. Verify the departure on NTES."
             else -> null
         }
+        val currentStation = root.text("curStn", "current_station")
+        val reportedCoordinates = root.coordinates()
+        val stationCoordinates = stops.singleOrNull { it.code.equals(currentStation, true) }?.coordinates
         return TrainReport(
             trainName = root.text("train_name"),
             status = status.lowercase(Locale.ROOT),
-            currentStation = root.text("curStn", "current_station"),
+            currentStation = currentStation,
             delayMinutes = root.text("delay")?.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt(),
             updatedAt = validUpdated,
-            coordinates = root.coordinates(),
-            estimated = root.optBoolean("eta") || root.text("source").equals("eta", true) || validUpdated == null,
+            coordinates = reportedCoordinates ?: stationCoordinates,
+            estimated = root.optBoolean("eta") || root.text("source").equals("eta", true) || validUpdated == null || reportedCoordinates == null,
             stops = stops,
             serviceNotice = notice,
             departed = trainFlag(root.opt("departedCurStn")),
+            stationLocationOnly = reportedCoordinates == null && stationCoordinates != null,
         )
     }
 
@@ -385,6 +389,6 @@ private fun JSONObject.coordinates(): TrainCoordinates? {
 }
 
 private fun JSONObject.validateNumber(expected: String) {
-    val number = text("train_number", "train_no")
+    val number = text("train_number", "train_no", "number")
     if (number != null && number != expected) throw TrainRequestException("The provider returned a different train. Please retry.")
 }

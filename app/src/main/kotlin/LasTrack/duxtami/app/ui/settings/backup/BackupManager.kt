@@ -557,6 +557,7 @@ class BackupManager @Inject constructor(
             prefs.providerBasemaps.forEach { (k, v) -> put(k.name, v) }
         })
         put("showMapPlaces", prefs.showMapPlaces)
+        put("showLiveTrains", prefs.showLiveTrains)
         put("autoFitRoute", prefs.autoFitRoute)
         put("showStartEndMarkers", prefs.showStartEndMarkers)
         put("showWaypoints", prefs.showWaypoints)
@@ -597,6 +598,7 @@ class BackupManager @Inject constructor(
                 basemapId = obj.nullableString("basemapId")?.ifBlank { null } ?: current.basemapId,
                 providerBasemaps = providerMaps,
                 showMapPlaces = obj.optBoolean("showMapPlaces", current.showMapPlaces),
+                showLiveTrains = obj.optBoolean("showLiveTrains", current.showLiveTrains),
                 autoFitRoute = obj.optBoolean("autoFitRoute", current.autoFitRoute),
                 showStartEndMarkers = obj.optBoolean("showStartEndMarkers", current.showStartEndMarkers),
                 showWaypoints = obj.optBoolean("showWaypoints", current.showWaypoints),

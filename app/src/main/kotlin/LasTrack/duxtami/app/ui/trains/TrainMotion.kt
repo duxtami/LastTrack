@@ -28,7 +28,7 @@ internal class TrainMotion(journey: TrainJourney, private val route: List<TrainC
 
     private fun currentSegment(journey: TrainJourney): Segment? {
         val current = report ?: return null
-        if (current.status != "running" || current.serviceNotice != null || route.size < 2) return null
+        if (current.status != "running" || current.serviceNotice != null || current.stationLocationOnly || route.size < 2) return null
         val update = current.updatedAt ?: return null
         val stationIndex = journey.stops.indexOfFirst { it.code.equals(current.currentStation, true) }
         val station = journey.stops.getOrNull(stationIndex)

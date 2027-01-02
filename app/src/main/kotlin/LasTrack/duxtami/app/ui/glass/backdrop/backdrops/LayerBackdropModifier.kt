@@ -130,8 +130,6 @@ private class LayerBackdropNode(
     override fun ContentDrawScope.draw() {
         // Cleared every generation, before children (backdropStaticRegion among
         // them) redraw and repopulate it below — see LayerBackdrop.staticRegions.
-        backdrop.staticRegions.clear()
-
         // Record the subtree ONCE, then composite that recording to the screen —
         // rather than drawing the tree, then walking it a second time to record
         // it for glass to sample.
@@ -170,6 +168,7 @@ private class LayerBackdropNode(
         }
 
         lastRecordNs = System.nanoTime()
+        backdrop.staticRegions.clear()
         recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) { backdrop.onDraw(this@draw) }
         drawLayer(backdrop.graphicsLayer)
         // Notify sampling glass surfaces that the source pixels changed, so they
@@ -185,5 +184,7 @@ private class LayerBackdropNode(
 
     override fun onDetach() {
         backdrop.layerCoordinates = null
+        trailingRecordQueued = false
+        lastRecordNs = 0L
     }
 }

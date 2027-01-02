@@ -7,8 +7,10 @@ import LasTrack.duxtami.app.core.model.ImportError
 import LasTrack.duxtami.app.core.model.RouteSummary
 import LasTrack.duxtami.app.core.model.ShareRequest
 import LasTrack.duxtami.app.core.model.SourceFormat
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.combinedClickable
@@ -115,12 +117,6 @@ fun FormatBadge(format: SourceFormat, isRecorded: Boolean = false, modifier: Mod
         }
     }
 }
-
-fun isRecordedTrack(route: RouteSummary): Boolean =
-    route.fileName.startsWith("rec_") ||
-        route.fileName.startsWith("Track ") ||
-        route.name.startsWith("Track ") ||
-        route.description?.contains("Recorded live in", ignoreCase = true) == true
 
 @Composable
 fun RouteListItem(
@@ -362,12 +358,12 @@ fun rememberRouteFileActions(
 ): RouteFileActions {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pending by remember { mutableStateOf<RouteSummary?>(null) }
+    var pendingRouteId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun onPicked(uri: Uri?) {
-        val route = pending
-        pending = null
-        if (uri != null && route != null) onExportToUri(route.id, uri.toString())
+        val routeId = pendingRouteId
+        pendingRouteId = null
+        if (uri != null && routeId != null) onExportToUri(routeId, uri.toString())
     }
     val gpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SourceFormat.GPX.mimeType)) { onPicked(it) }
     val kml = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SourceFormat.KML.mimeType)) { onPicked(it) }
@@ -386,16 +382,30 @@ fun rememberRouteFileActions(
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         clipData = android.content.ClipData.newRawUri(request.displayName, uri)
                     }
-                    context.startActivity(Intent.createChooser(send, null))
+                    try {
+                        context.startActivity(Intent.createChooser(send, null))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, R.string.msg_share_failed, Toast.LENGTH_SHORT).show()
+                    } catch (_: SecurityException) {
+                        Toast.makeText(context, R.string.msg_share_failed, Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
             export = { route ->
-                pending = route
+                pendingRouteId = route.id
                 val name = route.name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + "." + route.format.extension
-                when (route.format) {
-                    SourceFormat.GPX -> gpx.launch(name)
-                    SourceFormat.KML -> kml.launch(name)
-                    SourceFormat.KMZ -> kmz.launch(name)
+                try {
+                    when (route.format) {
+                        SourceFormat.GPX -> gpx.launch(name)
+                        SourceFormat.KML -> kml.launch(name)
+                        SourceFormat.KMZ -> kmz.launch(name)
+                    }
+                } catch (_: ActivityNotFoundException) {
+                    pendingRouteId = null
+                    Toast.makeText(context, R.string.msg_export_failed, Toast.LENGTH_SHORT).show()
+                } catch (_: SecurityException) {
+                    pendingRouteId = null
+                    Toast.makeText(context, R.string.msg_export_failed, Toast.LENGTH_SHORT).show()
                 }
             },
         )

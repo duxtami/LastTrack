@@ -66,6 +66,7 @@ internal data class TrainReport(
     val stops: List<TrainStop>,
     val serviceNotice: String?,
     val departed: Boolean? = null,
+    val stationLocationOnly: Boolean = false,
 )
 
 internal data class TrainJourney(

@@ -19,6 +19,7 @@ object CoordinateParser {
     private val pin = Regex("""!3d($NUMBER)!4d($NUMBER)(?=[!/?&#]|$)""")
     private val camera = Regex("""/@($NUMBER),($NUMBER)(?=[,/]|$)""")
     private val url = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+    private val coordinateParameterNames = setOf("q", "query", "daddr", "destination", "ll", "center")
     private val dms = Regex("""(\d{1,2})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([NSns])[,\s]+(\d{1,3})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([EWew])""")
 
     private val googleMapsHostRegex = Regex("""^(?:(?:www|maps)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2,3})$""")
@@ -52,13 +53,51 @@ object CoordinateParser {
 
     private fun decode(raw: String) = URLDecoder.decode(raw, "UTF-8")
 
-    private fun parameters(raw: String?, name: String?): ParsedCoordinates? {
-        val choices = raw.orEmpty().split('&').filter {
-            it.substringBefore('=') in listOf("q", "query", "daddr", "destination", "ll", "center")
+    private fun queryParameters(raw: String?): List<Pair<String, String>> =
+        raw.orEmpty().split('&').filter { it.isNotEmpty() }.map { parameter ->
+            decode(parameter.substringBefore('=')) to decode(parameter.substringAfter('=', ""))
         }
-        val target = choices.filterNot { it.startsWith("ll=") || it.startsWith("center=") }.ifEmpty { choices }
-        val value = target.singleOrNull()?.substringAfter('=') ?: return null
-        return pair.matchEntire(decode(value).trim())?.point(name)
+
+    private fun offlineMap(uri: URI, hint: String?): ParsedCoordinates? {
+        val host = uri.host?.lowercase() ?: return null
+        if (uri.scheme != "https" || uri.rawAuthority?.lowercase() != host) return null
+        val values = queryParameters(uri.rawQuery).groupBy({ it.first }, { it.second })
+        fun point(value: String?, name: String? = hint): ParsedCoordinates? =
+            value?.trim()?.let { pair.matchEntire(it)?.point(name) }
+        return when (host) {
+            "maps.apple.com" -> {
+                if (uri.path !in listOf("", "/", "/place", "/directions")) return null
+                val destinations = values["daddr"].orEmpty() + values["destination"].orEmpty()
+                if (destinations.isNotEmpty() || uri.path == "/directions" || values.containsKey("saddr") || values.containsKey("source")) {
+                    return point(destinations.singleOrNull())
+                }
+                if (values.containsKey("coordinate")) {
+                    return point(values["coordinate"]?.singleOrNull(), values["name"]?.singleOrNull() ?: hint)
+                }
+                if (values.containsKey("q")) return point(values["q"]?.singleOrNull())
+                if (values.containsKey("address") || values.containsKey("auid") || values.containsKey("place-id")) return null
+                point(values["ll"]?.singleOrNull())
+            }
+            "openstreetmap.org", "www.openstreetmap.org" -> {
+                if (uri.path !in listOf("", "/")) return null
+                if (values.containsKey("mlat") || values.containsKey("mlon")) {
+                    val latitude = values["mlat"]?.singleOrNull()?.toDoubleOrNull() ?: return null
+                    val longitude = values["mlon"]?.singleOrNull()?.toDoubleOrNull() ?: return null
+                    return checked(latitude, longitude, hint)
+                }
+                if (values.containsKey("query") || values.containsKey("route")) return null
+                val viewport = Regex("""map=\d+(?:\.\d+)?/($NUMBER)/($NUMBER)""").matchEntire(uri.rawFragment.orEmpty()) ?: return null
+                viewport.point(hint)
+            }
+            else -> null
+        }
+    }
+
+    private fun parameters(values: List<Pair<String, String>>, name: String?): ParsedCoordinates? {
+        val choices = values.filter { it.first in coordinateParameterNames }
+        val target = choices.filterNot { it.first == "ll" || it.first == "center" }.ifEmpty { choices }
+        val value = target.singleOrNull()?.second ?: return null
+        return pair.matchEntire(value.trim())?.point(name)
     }
 
     private fun fromMap(uri: URI, hint: String?, allowCamera: Boolean): ParsedCoordinates? {
@@ -69,12 +108,12 @@ object CoordinateParser {
         val pins = pin.findAll(path + "?" + decode(uri.rawQuery.orEmpty())).take(2).toList()
         if (pins.isNotEmpty()) return pins.singleOrNull()?.point(name)
         // ll/center are often viewport hints accompanying a named place or an opaque place ID.
-        val params = uri.rawQuery.orEmpty().split('&')
-        val hasTarget = params.any { it.startsWith("query=") || it.startsWith("q=") }
-        if (hasTarget || (label == null && params.none { it.startsWith("cid=") || it.startsWith("ftid=") })) {
-            parameters(uri.rawQuery, name)?.let { return it }
+        val params = queryParameters(uri.rawQuery)
+        val hasTarget = params.any { it.first == "query" || it.first == "q" }
+        if (hasTarget || (label == null && params.none { it.first == "cid" || it.first == "ftid" })) {
+            parameters(params, name)?.let { return it }
         }
-        if (uri.rawQuery.orEmpty().split('&').any { it.startsWith("q=") || it.startsWith("query=") }) return null
+        if (hasTarget) return null
         label?.let { pair.matchEntire(it)?.let { match -> return match.point(hint) } }
         // A named place's camera can be some distance from the actual POI.
         if (!allowCamera && (label != null || path.contains("/search/"))) return null
@@ -108,6 +147,7 @@ object CoordinateParser {
                 val link = links.singleOrNull()?.value?.trimEnd('.', ',', ';', ')', ']') ?: return null
                 val hint = text.replace(link, "").trim().lineSequence().firstOrNull()
                 var uri = URI(link)
+                offlineMap(uri, hint)?.let { return it }
                 val visited = mutableSetOf<URI>()
                 repeat(5) { hop ->
                     if (!trusted(uri) || !visited.add(uri)) return null
@@ -124,9 +164,12 @@ object CoordinateParser {
                 return null
             }
             if (text.startsWith("geo:", true)) {
-                val query = text.substringAfter('?', "")
-                if (query.isNotEmpty()) return parameters(query, null)
-                return pair.matchEntire(decode(text.substringAfter(':').substringBefore(';')))?.point(null)
+                val query = queryParameters(text.substringAfter('?', ""))
+                if (query.isNotEmpty()) {
+                    parameters(query, null)?.let { return it }
+                    if (query.any { it.first in coordinateParameterNames }) return null
+                }
+                return pair.matchEntire(decode(text.substringAfter(':').substringBefore('?').substringBefore(';')))?.point(null)
             }
             pair.matchEntire(text)?.let { return it.point(null) }
             val fields = dms.matchEntire(text)?.groupValues ?: return null

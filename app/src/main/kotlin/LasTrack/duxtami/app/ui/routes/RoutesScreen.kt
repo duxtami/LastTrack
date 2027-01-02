@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -95,7 +96,12 @@ fun RoutesScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_routes)) }) },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            SnackbarHost(
+                snackbar,
+                modifier = Modifier.navigationBarsPadding().padding(bottom = if (isGlassNav) 80.dp else 0.dp),
+            )
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onImportClick,
@@ -131,9 +137,14 @@ fun RoutesScreen(
                         icon = Icons.Filled.Search,
                         title = stringResource(R.string.no_results_title),
                         description = stringResource(R.string.no_results_message),
+                        actionLabel = "Clear filters",
+                        onAction = {
+                            viewModel.onQueryChange("")
+                            viewModel.onFormatChange(null)
+                        },
                     )
                     else -> LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (isGlassNav) 176.dp else 96.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         itemsIndexed(state.routes, key = { _, it -> it.id }) { idx, route ->

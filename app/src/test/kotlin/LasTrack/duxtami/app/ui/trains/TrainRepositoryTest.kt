@@ -193,6 +193,29 @@ class TrainRepositoryTest {
         assertNotNull(runCatching { repository.parseTimetable(incomplete, train, originDate) }.exceptionOrNull())
     }
 
+    @Test fun missingRootCoordinatesUseOnlyTheUnambiguousCurrentStationAsAnEstimate() {
+        val root = JSONObject(reportFixture).put("eta", false).put("curStn", "SRC")
+        root.remove("lat")
+        root.remove("lng")
+        val report = repository.parseReport(root, train, originDate, checkedAt)
+        assertEquals(report.stops.last().coordinates, report.coordinates)
+        assertTrue(report.estimated)
+        root.put("curStn", "UNKNOWN")
+        assertNull(repository.parseReport(root, train, originDate, checkedAt).coordinates)
+        root.put("curStn", "SRC")
+        root.getJSONArray("days_schedule").put(root.getJSONArray("days_schedule").getJSONObject(1))
+        assertNull(repository.parseReport(root, train, originDate, checkedAt).coordinates)
+    }
+
+    @Test fun explicitTrainNumberAliasCannotLoadAnotherTrainsTimetable() {
+        val root = JSONObject(scheduleFixture)
+        root.remove("train_number")
+        root.put("number", "12842")
+        assertThrows(TrainRequestException::class.java) {
+            repository.parseTimetable(root, train, originDate)
+        }
+    }
+
     @Test fun skippedAndNonStoppingCallsDoNotBecomeConfirmedScheduledHalts() {
         val root = JSONObject(reportFixture)
         root.getJSONArray("days_schedule").getJSONObject(0).put("cancelled", true)

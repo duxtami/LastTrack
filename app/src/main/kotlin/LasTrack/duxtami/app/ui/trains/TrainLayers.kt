@@ -76,7 +76,7 @@ internal fun TrainLayers(
         if (visible.isEmpty()) return@LaunchedEffect
         val now = Instant.now()
         val markers = dots.create(visible.map { train ->
-            val position = if (viewport == null) train.coordinates else train.positionAt(now)
+            val position = train.mapPositionAt(now, animate = viewport != null)
             CircleAnnotationOptions().withPoint(position.point())
                 .withCircleColor(if (train.live) Color.rgb(13, 172, 208) else Color.rgb(99, 108, 121))
                 .withCircleRadius(if (viewport == null) 3.0 else 6.0)
@@ -86,7 +86,7 @@ internal fun TrainLayers(
             while (isActive) {
                 val time = Instant.now()
                 val changed = markers.filterIndexed { index, marker ->
-                    val point = visible[index].positionAt(time).point()
+                    val point = visible[index].mapPositionAt(time, animate = true).point()
                     if (marker.point == point) false else {
                         marker.point = point
                         true
@@ -99,14 +99,16 @@ internal fun TrainLayers(
     }
     val density = view.resources.displayMetrics.density
     val icon = remember(density) { createReplayVehicleBitmap(ReplayVehicle.TRAIN, density) }
-    LaunchedEffect(trains, motion, selected, lifecycle) {
+    LaunchedEffect(trains, motion, selected, viewport != null, lifecycle) {
         trains.deleteAll()
         if (motion == null && selected == null) return@LaunchedEffect
         var marker: PointAnnotation? = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 val now = Instant.now()
-                val position = motion?.positionAt(now) ?: selected?.let { TrainPosition(it.positionAt(now), it.bearing, true) } ?: break
+                val position = motion?.positionAt(now) ?: selected?.let {
+                    TrainPosition(it.mapPositionAt(now, animate = viewport != null), it.bearing, viewport != null)
+                } ?: break
                 val point = position.point.point()
                 val current = marker
                 if (current == null) {
