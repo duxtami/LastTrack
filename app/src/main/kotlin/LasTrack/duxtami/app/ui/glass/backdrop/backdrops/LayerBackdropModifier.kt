@@ -94,7 +94,7 @@ private class LayerBackdropElement(
  * 200ms is a starting point, not a measurement — pick it up with a real trace
  * before treating it as tuned.
  */
-private const val RecordBudgetNs = 200_000_000L
+private const val RecordBudgetNs = 33_000_000L
 
 private class LayerBackdropNode(
     var backdrop: LayerBackdrop,

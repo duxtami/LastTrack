@@ -77,6 +77,7 @@ import org.osmdroid.util.BoundingBox
 
 class MapboxController(private val view: MapView) {
     internal var replayActive = false
+    internal var isDisposed = false
     internal var onCameraInteraction: (() -> Unit)? = null
     val center: Point get() = view.mapboxMap.cameraState.center
     val zoom: Double get() = view.mapboxMap.cameraState.zoom
@@ -84,27 +85,47 @@ class MapboxController(private val view: MapView) {
     val pitch: Double get() = view.mapboxMap.cameraState.pitch
 
     fun move(latitude: Double, longitude: Double, zoom: Double = 17.0) {
+        if (isDisposed) return
         onCameraInteraction?.invoke()
-        view.mapboxMap.easeTo(
-            CameraOptions.Builder().center(Point.fromLngLat(longitude, latitude)).zoom(zoom).build(),
-            MapAnimationOptions.mapAnimationOptions { duration(450L) },
-        )
+        runCatching {
+            view.mapboxMap.easeTo(
+                CameraOptions.Builder().center(Point.fromLngLat(longitude, latitude)).zoom(zoom).build(),
+                MapAnimationOptions.mapAnimationOptions { duration(450L) },
+            )
+        }
     }
 
     fun zoomBy(amount: Double) {
+        if (isDisposed) return
         onCameraInteraction?.invoke()
-        view.mapboxMap.easeTo(
-            CameraOptions.Builder().zoom((zoom + amount).coerceIn(2.0, 21.0)).build(),
-            MapAnimationOptions.mapAnimationOptions { duration(250L) },
-        )
+        runCatching {
+            view.mapboxMap.easeTo(
+                CameraOptions.Builder().zoom((zoom + amount).coerceIn(2.0, 21.0)).build(),
+                MapAnimationOptions.mapAnimationOptions { duration(250L) },
+            )
+        }
+    }
+
+    fun resetNorth() {
+        if (isDisposed) return
+        onCameraInteraction?.invoke()
+        runCatching {
+            view.mapboxMap.easeTo(
+                CameraOptions.Builder().bearing(0.0).build(),
+                MapAnimationOptions.mapAnimationOptions { duration(300L) },
+            )
+        }
     }
 
     fun fit(geometry: RouteGeometry?) {
         val points = geometry?.segments.orEmpty().flatMap { segment -> segment.points().map { Point.fromLngLat(it.longitude, it.latitude) }.toList() }
-        if (points.isEmpty()) return
+        if (points.isEmpty() || isDisposed) return
         view.post {
-            if (!replayActive) {
-                view.mapboxMap.setCamera(view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null))
+            if (!replayActive && !isDisposed) {
+                runCatching {
+                    val cam = view.mapboxMap.cameraForCoordinates(points, EdgeInsets(160.0, 70.0, 250.0, 70.0), null, null)
+                    view.mapboxMap.setCamera(cam)
+                }
             }
         }
     }
@@ -173,6 +194,7 @@ fun MapboxLiveMap(
     replaySample: RouteReplaySample? = null,
     replayCameraMode: ReplayCameraMode = ReplayCameraMode.FOLLOW,
     replayVehicle: ReplayVehicle = ReplayVehicle.ARROW,
+    onFallbackProvider: (() -> Unit)? = null,
     mapOverlay: @Composable (MapView) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -204,7 +226,7 @@ fun MapboxLiveMap(
 
     val mapView = remember(token) {
         MapboxOptions.accessToken = token
-        // Use TextureView so Mapbox renders reliably inside Compose overlays, sheets, and edge-to-edge layouts.
+        // Use TextureView so Mapbox renders reliably inside Compose overlays, Liquid Glass pills, and edge-to-edge layouts.
         MapView(context, MapInitOptions(context, textureView = true, styleUri = null)).apply {
             mapboxMap.setCamera(
                 CameraOptions.Builder()
@@ -245,10 +267,13 @@ fun MapboxLiveMap(
     var styleLoadGeneration by remember(mapView) { mutableStateOf(0) }
     var mapDisposed by remember(mapView) { mutableStateOf(false) }
     var mapStarted by remember(mapView) { mutableStateOf(false) }
+    var currentStyleLoaded by remember(mapView) { mutableStateOf(false) }
 
     val installStyle: (Style) -> Unit = { style ->
         layers?.dispose()
         layers = MapboxLayers(mapView)
+        currentStyleLoaded = true
+        loadingError = null
         apply3dIfNeeded(style, currentMap3d)
         replayRenderer.onStyleLoaded()
         styleRevision += 1
@@ -286,6 +311,7 @@ fun MapboxLiveMap(
     }
 
     DisposableEffect(mapView) {
+        controller.isDisposed = false
         onCreated(controller)
         replayRenderer.start()
         controller.onCameraInteraction = replayRenderer::onCameraInteraction
@@ -304,20 +330,20 @@ fun MapboxLiveMap(
             if (mapDisposed) return@subscribeMapLoadingError
             val errorType = runCatching { event.type.name }.getOrDefault("")
             val failure = MapboxRequests.classify(event.message)
+            // Ignore transient tile/DEM/sprite/glyph errors once the base style is loaded so the map stays usable.
             val isFatal = failure == MapboxFailure.AUTH ||
                 failure == MapboxFailure.LIMIT ||
                 errorType == "STYLE" ||
-                errorType == "SOURCE"
-            // Ignore transient single-tile/sprite/glyph failures unless the style or credentials failed.
+                (errorType == "SOURCE" && !currentStyleLoaded)
             if (!isFatal) {
-                AppLogger.w("Mapbox", "Non-fatal resource warning ($errorType)")
+                AppLogger.w("Mapbox", "Non-fatal resource warning ($errorType): ${event.message}")
                 return@subscribeMapLoadingError
             }
             if (failure == MapboxFailure.LIMIT) {
                 cooldown = MapboxRequests.limit(token, SystemClock.elapsedRealtime())
             }
             if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
-                AppLogger.w("Mapbox", "Load failed: $failure ($errorType)")
+                AppLogger.w("Mapbox", "Load failed: $failure ($errorType): ${event.message}")
                 loadingError = failure
             }
         }
@@ -327,6 +353,7 @@ fun MapboxLiveMap(
                 runCatching { mapView.onStop() }
             }
             mapDisposed = true
+            controller.isDisposed = true
             replayRenderer.dispose()
             controller.onCameraInteraction = null
             runCatching {
@@ -342,10 +369,16 @@ fun MapboxLiveMap(
 
     // Load Mapbox style only when style key actually changes (prevents redundant bursts & 429s)
     LaunchedEffect(mapView, basemapId, preferences.mapboxStyleUri, retryCount) {
+        val studioUri = preferences.mapboxStyleUri.trim()
+        val safeStudioUri = if (studioUri.startsWith("mapbox://styles/") && MapboxRequests.validStyleUri(studioUri)) {
+            studioUri
+        } else {
+            Style.STANDARD
+        }
         val styleUri = IndependentSatelliteSources.mapboxSatelliteUri(basemapId) ?: when (basemapId) {
             "mapbox_dark" -> Style.DARK
             "mapbox_outdoors" -> Style.OUTDOORS
-            "mapbox_studio" -> preferences.mapboxStyleUri.ifBlank { Style.STANDARD }
+            "mapbox_studio" -> safeStudioUri
             else -> Style.STANDARD
         }
         val styleKey = "$styleUri|$retryCount"
@@ -358,6 +391,7 @@ fun MapboxLiveMap(
         }
         mapView.mapboxMap.setPrefetchZoomDelta(if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) 0 else defaultPrefetch)
         loadingError = null
+        currentStyleLoaded = false
         styleLoadGeneration += 1
         val generation = styleLoadGeneration
 
@@ -638,6 +672,9 @@ fun MapboxLiveMap(
                                 loadingError = null
                             }) { Text(if (cooldown > 0L) "Retry in ${cooldown}s" else "Retry Mapbox") }
                         }
+                        onFallbackProvider?.let { switch ->
+                            TextButton(onClick = switch) { Text("Google Maps") }
+                        }
                     }
                 }
             }
@@ -649,9 +686,14 @@ private fun apply3dIfNeeded(style: Style, enabled: Boolean) {
     val demSourceId = "lasttrack-dem"
     val buildingsLayerId = "lasttrack-buildings"
     val buildingsSourceId = "lasttrack-buildings-source"
-    val standardConfiguration = style.getStyleImportConfigProperties("basemap").value
-    if (standardConfiguration?.containsKey("show3dObjects") == true) {
-        style.setStyleImportConfigProperty("basemap", "show3dObjects", Value(enabled))
+    val standardConfiguration = runCatching {
+        style.getStyleImportConfigProperties("basemap").value
+    }.getOrNull()
+    val hasStandard3dObjects = standardConfiguration?.containsKey("show3dObjects") == true
+    if (hasStandard3dObjects) {
+        runCatching {
+            style.setStyleImportConfigProperty("basemap", "show3dObjects", Value(enabled))
+        }
     }
     if (!enabled) {
         runCatching { style.removeTerrain() }
@@ -669,7 +711,7 @@ private fun apply3dIfNeeded(style: Style, enabled: Boolean) {
         }
         style.setTerrain(terrain(demSourceId) { exaggeration(1.0) })
     }.onFailure { AppLogger.w("Mapbox", "3D terrain could not be applied", it) }
-    if (standardConfiguration?.containsKey("show3dObjects") != true) {
+    if (!hasStandard3dObjects) {
         runCatching {
             if (!style.styleLayerExists(buildingsLayerId)) {
                 val sourceId = if (style.styleSourceExists("composite")) "composite" else buildingsSourceId

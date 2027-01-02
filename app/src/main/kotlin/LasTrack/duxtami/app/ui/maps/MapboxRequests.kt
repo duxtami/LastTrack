@@ -12,6 +12,23 @@ internal object MapboxRequests {
 
     fun validToken(token: String) = token.startsWith("pk.") && token.length > 10 && token.none { it.isWhitespace() }
 
+    fun validStyleUri(uri: String): Boolean {
+        val trimmed = uri.trim()
+        return trimmed.isEmpty() || (trimmed.startsWith("mapbox://styles/") && trimmed.length > "mapbox://styles/".length + 2 && trimmed.none { it.isWhitespace() })
+    }
+
+    fun tokenIssue(token: String): String? {
+        val trimmed = token.trim()
+        return when {
+            trimmed.isEmpty() -> null
+            trimmed.startsWith("sk.") -> "Use a public token starting with pk., not a secret sk. token."
+            !trimmed.startsWith("pk.") -> "Public Mapbox tokens always start with pk."
+            trimmed.any { it.isWhitespace() } -> "Token must not contain spaces or line breaks."
+            trimmed.length <= 10 -> "Token looks incomplete."
+            else -> null
+        }
+    }
+
     fun classify(message: String): MapboxFailure {
         val code = status.find(message)?.groupValues?.get(1)
         return when {

@@ -110,15 +110,20 @@ internal fun TrainLayers(
                 val point = position.point.point()
                 val current = marker
                 if (current == null) {
-                    marker = trains.create(
-                        PointAnnotationOptions().withPoint(point).withIconImage(icon)
-                            .withIconAnchor(IconAnchor.TOP).withIconSize(0.65 / density)
-                            .withIconRotate(position.bearing ?: 0.0),
-                    )
-                } else if (current.point != point) {
-                    current.point = point
-                    current.iconRotate = position.bearing ?: 0.0
-                    trains.update(current)
+                    marker = runCatching {
+                        trains.create(
+                            PointAnnotationOptions().withPoint(point).withIconImage(icon)
+                                .withIconAnchor(IconAnchor.TOP).withIconSize(0.65 / density)
+                                .withIconRotate(position.bearing ?: 0.0),
+                        )
+                    }.getOrNull()
+                } else {
+                    val newBearing = position.bearing ?: current.iconRotate ?: 0.0
+                    if (current.point != point || kotlin.math.abs((current.iconRotate ?: 0.0) - newBearing) >= 1.5) {
+                        current.point = point
+                        current.iconRotate = newBearing
+                        runCatching { trains.update(current) }
+                    }
                 }
                 delay(150)
             }

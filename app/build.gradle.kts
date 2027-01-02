@@ -61,8 +61,8 @@ android {
         applicationId = "LasTrack.duxtami.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         resValue("string", "mapbox_access_token", System.getenv("MAPBOX_ACCESS_TOKEN") ?: "")
         resValue("string", "google_places_api_key", System.getenv("GOOGLE_PLACES_API_KEY") ?: "")
     }

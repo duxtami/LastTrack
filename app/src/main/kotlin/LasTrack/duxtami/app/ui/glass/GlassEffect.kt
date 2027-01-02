@@ -39,10 +39,10 @@ import LasTrack.duxtami.app.ui.glass.backdrop.shadow.Shadow
 @Stable
 data class GlassEffectConfig(
     val globalEnabled: Boolean = true,
-    val vibrancy: Float = 1.2f,
-    val blurRadius: Float = 2f,
+    val vibrancy: Float = 1.25f,
+    val blurRadius: Float = 12f,
     val lensHeight: Float = 0.40f,
-    val lensAmount: Float = 0.60f,
+    val lensAmount: Float = 0.56f,
     val chromaticAberration: Boolean = true,
     val depthEffect: Boolean = true,
     val surfaceTintColor: Color = Color.Unspecified,
@@ -50,8 +50,8 @@ data class GlassEffectConfig(
     val highlightOpacity: Float = EdgeHighlightAlpha,
     val style: GlassStyle = GlassStyle.LIQUID,
     val puckColor: Color = Color.Unspecified,
-    val puckOpacity: Float = 0.70f,
-    val surfaceOpacity: Float = 0.45f,
+    val puckOpacity: Float = 0.16f,
+    val surfaceOpacity: Float = 0.34f,
     val textColor: Color = Color.Unspecified,
     val navBarEnabled: Boolean = true,
 ) {
@@ -74,9 +74,9 @@ enum class GlassStyle {
 fun shouldUseTranslucentGlassFallback(style: GlassStyle, renderEffectSupported: Boolean): Boolean =
     style == GlassStyle.TRANSPARENT || !renderEffectSupported
 
-internal const val LENS_MAX_DP = 48f
-private const val EdgeHighlightAlpha = 0.55f
-private val EdgeHighlightWidth = 0.8f.dp
+internal const val LENS_MAX_DP = 44f
+private const val EdgeHighlightAlpha = 0.62f
+private val EdgeHighlightWidth = 0.85.dp
 
 fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.S
@@ -102,8 +102,8 @@ fun glassResolutionScale(blurRadiusDp: Float): Float {
     return 1f - t * (1f - MIN_GLASS_RESOLUTION_SCALE)
 }
 
-internal const val MIN_GLASS_RESOLUTION_SCALE = 0.30f
-internal const val FULL_QUALITY_BLUR_DP = 8f
+internal const val MIN_GLASS_RESOLUTION_SCALE = 0.42f
+internal const val FULL_QUALITY_BLUR_DP = 14f
 
 val LocalGlassEffectConfig = staticCompositionLocalOf { GlassEffectConfig() }
 val LocalIsGlassNavBar = staticCompositionLocalOf { false }
@@ -126,22 +126,27 @@ fun Modifier.liquidGlass(
     val surfaceTintColor = if (config.surfaceTintColor.isSpecified) {
         config.surfaceTintColor
     } else if (isDark) {
-        Color(0xFF4A4A4E)
+        Color(0xFF1C2026)
     } else {
-        Color(0xFFFAFAFA)
+        Color(0xFFFAFAFC)
     }
 
     val fallback = !backdropAvailable || !isGlassAllowed() ||
         shouldUseTranslucentGlassFallback(config.style, isRenderEffectSupported())
-    val tint = surfaceTintColor.copy(alpha = config.surfaceOpacity.coerceIn(0f, 1f))
-    val surface = if (fallback && config.style == GlassStyle.LIQUID) tint.compositeOver(tint) else tint
+    val effectiveDark = surfaceTintColor.luminance() < 0.5f
+    val effectiveOpacity = if (fallback) {
+        (config.surfaceOpacity + 0.34f).coerceIn(0f, 0.88f)
+    } else {
+        config.surfaceOpacity.coerceIn(0f, 1f)
+    }
+    val surface = surfaceTintColor.copy(alpha = effectiveOpacity)
     val rimColor = if (config.highlightColor.isSpecified) config.highlightColor else Color.White
     val rimAlpha = if (applyEdgeEffects && config.style == GlassStyle.LIQUID) highlightAlpha.coerceIn(0f, 1f) else 0f
     val surfaceBrush = remember(surface, rimColor, rimAlpha) {
         if (rimAlpha > 0f) {
             Brush.verticalGradient(
-                0f to rimColor.copy(alpha = rimAlpha * 0.18f).compositeOver(surface),
-                0.38f to surface,
+                0f to rimColor.copy(alpha = rimAlpha * 0.16f).compositeOver(surface),
+                0.35f to surface,
                 0.78f to surface,
                 1f to Color.Black.copy(alpha = rimAlpha * 0.08f).compositeOver(surface),
             )
@@ -151,12 +156,12 @@ fun Modifier.liquidGlass(
     if (fallback) {
         val frosted = clip(shape).background(surfaceBrush)
         if (rimAlpha == 0f) return frosted
-        val rim = remember(rimColor, rimAlpha, surfaceTintColor) {
-            val lowerEdge = if (surfaceTintColor.luminance() < 0.5f) rimColor else Color.Black
+        val rim = remember(rimColor, rimAlpha, effectiveDark) {
+            val lowerEdge = if (effectiveDark) rimColor else Color.Black
             Brush.verticalGradient(
-                0f to rimColor.copy(alpha = rimAlpha * 0.85f),
-                0.5f to rimColor.copy(alpha = rimAlpha * 0.2f),
-                1f to lowerEdge.copy(alpha = rimAlpha * 0.24f),
+                0f to rimColor.copy(alpha = rimAlpha * 0.9f),
+                0.5f to rimColor.copy(alpha = rimAlpha * 0.22f),
+                1f to lowerEdge.copy(alpha = rimAlpha * 0.20f),
             )
         }
         return frosted.border(EdgeHighlightWidth, rim, shape)

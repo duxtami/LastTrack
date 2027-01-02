@@ -1066,17 +1066,24 @@ private fun ExpressiveSwitchRow(
             headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
             supportingContent = subtitle?.let { { Text(it) } },
             trailingContent = {
-                Switch(
-                    checked = checked,
-                    onCheckedChange = null,
-                    thumbContent = {
-                        Icon(
-                            imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    },
-                )
+                if (LasTrack.duxtami.app.ui.glass.LocalIsGlassNavBar.current) {
+                    LasTrack.duxtami.app.ui.glass.IosLiquidSwitch(
+                        checked = checked,
+                        onCheckedChange = null,
+                    )
+                } else {
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = null,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                    )
+                }
             },
         )
     }

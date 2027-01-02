@@ -1,10 +1,20 @@
 package LasTrack.duxtami.app.ui.maps
 
 import LasTrack.duxtami.app.core.model.AppPreferences
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -14,38 +24,104 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun MapboxSetupDialog(preferences: AppPreferences, onSave: (String, String) -> Unit, onDismiss: () -> Unit) {
+fun MapboxSetupDialog(
+    preferences: AppPreferences,
+    onSave: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
     var token by remember { mutableStateOf(preferences.mapboxAccessToken) }
     var style by remember { mutableStateOf(preferences.mapboxStyleUri) }
-    val validToken = MapboxRequests.validToken(token.trim())
-    val validStyle = style.isBlank() || style.trim().startsWith("mapbox://styles/")
+    var revealToken by remember { mutableStateOf(false) }
+
+    val trimmedToken = token.trim()
+    val trimmedStyle = style.trim()
+    val tokenError = MapboxRequests.tokenIssue(trimmedToken)
+    val validToken = MapboxRequests.validToken(trimmedToken)
+    val validStyle = MapboxRequests.validStyleUri(trimmedStyle)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mapbox & Studio") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Use your public Mapbox token for Satellite, 3D terrain and Studio styles. Mapbox usage limits and pricing apply to your account.")
+                Text(
+                    "Enter a public Mapbox token (pk.…) from account.mapbox.com for Satellite, 3D terrain, and Studio styles. Usage limits apply to your Mapbox account.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
-                    value = token, onValueChange = { token = it },
+                    value = token,
+                    onValueChange = { token = it },
                     label = { Text("Public access token (pk.…)") },
-                    visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                    visualTransformation = if (revealToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    isError = tokenError != null,
+                    supportingText = tokenError?.let { msg -> { Text(msg) } },
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                if (!pasted.isNullOrBlank()) token = pasted
+                            }) {
+                                Icon(Icons.Filled.ContentPaste, contentDescription = "Paste token")
+                            }
+                            IconButton(onClick = { revealToken = !revealToken }) {
+                                Icon(
+                                    if (revealToken) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (revealToken) "Hide token" else "Show token",
+                                )
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = style, onValueChange = { style = it },
+                    value = style,
+                    onValueChange = { style = it },
                     label = { Text("Studio style URI (optional)") },
                     placeholder = { Text("mapbox://styles/username/style-id") },
-                    isError = !validStyle, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    isError = !validStyle,
+                    supportingText = if (!validStyle) {
+                        { Text("Must start with mapbox://styles/…") }
+                    } else {
+                        { Text("Leave blank to use built-in Mapbox Standard.") }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                if (preferences.mapboxAccessToken.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            onSave("", "")
+                            onDismiss()
+                        },
+                    ) {
+                        Text("Clear saved token", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = validToken && validStyle, onClick = { onSave(token.trim(), style.trim()); onDismiss() }) { Text("Connect") }
+            TextButton(
+                enabled = validToken && validStyle,
+                onClick = {
+                    onSave(trimmedToken, trimmedStyle)
+                    onDismiss()
+                },
+            ) {
+                Text("Connect")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
     )
 }

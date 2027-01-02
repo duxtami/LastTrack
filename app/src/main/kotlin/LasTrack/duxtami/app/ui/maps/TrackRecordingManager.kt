@@ -69,8 +69,10 @@ data class RecordingStats(
     val distanceMeters: Double = 0.0,
     val currentSpeedKmh: Double = 0.0,
     val avgSpeedKmh: Double = 0.0,
+    val maxSpeedKmh: Double = 0.0,
     val elevationGainMeters: Double = 0.0,
     val currentElevationMeters: Double? = null,
+    val liveBearingDegrees: Float? = null,
     val accuracyMeters: Float? = null,
     val pointCount: Int = 0,
     val waypointCount: Int = 0,
@@ -110,6 +112,7 @@ class TrackRecordingManager @Inject constructor(
     private var lastTimerTickTime: Long = 0L
     private var totalDistanceMeters: Double = 0.0
     private var elevationGainMeters: Double = 0.0
+    private var maxSpeedKmh: Double = 0.0
     private var lastRecordedElevation: Double? = null
     private val fixFilter = RecordingFixFilter()
     private val segmentStarts = mutableListOf(0)
@@ -153,7 +156,16 @@ class TrackRecordingManager @Inject constructor(
             }
 
             if (isGps || _stats.value.accuracyMeters == null) {
-                _stats.value = _stats.value.copy(accuracyMeters = loc.accuracy)
+                val liveSpeed = loc.speed.takeIf { loc.hasSpeed() && it in 0f..90f }?.let { it * 3.6 }
+                    ?: _stats.value.currentSpeedKmh
+                val liveBearing = loc.bearing.takeIf { loc.hasBearing() && it.isFinite() }
+                    ?: _stats.value.liveBearingDegrees
+                _stats.value = _stats.value.copy(
+                    accuracyMeters = loc.accuracy,
+                    currentSpeedKmh = liveSpeed,
+                    currentElevationMeters = point.elevation ?: _stats.value.currentElevationMeters,
+                    liveBearingDegrees = liveBearing,
+                )
             }
         }
 
@@ -296,6 +308,7 @@ class TrackRecordingManager @Inject constructor(
         recordedWaypoints.clear()
         totalDistanceMeters = 0.0
         elevationGainMeters = 0.0
+        maxSpeedKmh = 0.0
         lastRecordedElevation = null
         accumulatedDurationMillis = 0L
         startTimeMillis = SystemClock.elapsedRealtime()
@@ -349,6 +362,7 @@ class TrackRecordingManager @Inject constructor(
         segmentStartNanos = 0L
         totalDistanceMeters = 0.0
         elevationGainMeters = 0.0
+        maxSpeedKmh = 0.0
         lastRecordedElevation = null
         accumulatedDurationMillis = 0L
         fixFilter.reset()
@@ -559,15 +573,21 @@ class TrackRecordingManager @Inject constructor(
         val currentDuration = accumulatedDurationMillis + (SystemClock.elapsedRealtime() - lastTimerTickTime)
         val durationSec = currentDuration / 1000.0
         val currentSpeedKmh = speed?.let { it * 3.6 } ?: derivedSpeed
+        if (currentSpeedKmh.isFinite() && currentSpeedKmh in 0.0..320.0 && currentSpeedKmh > maxSpeedKmh) {
+            maxSpeedKmh = currentSpeedKmh
+        }
         val avgSpeedKmh = if (durationSec > 2.0 && totalDistanceMeters > 0.0) (totalDistanceMeters / durationSec) * 3.6 else 0.0
+        val liveBearing = loc.bearing.takeIf { loc.hasBearing() && it.isFinite() } ?: _stats.value.liveBearingDegrees
 
         _stats.value = RecordingStats(
             durationMillis = currentDuration,
             distanceMeters = totalDistanceMeters,
             currentSpeedKmh = currentSpeedKmh,
             avgSpeedKmh = avgSpeedKmh,
+            maxSpeedKmh = maxSpeedKmh,
             elevationGainMeters = elevationGainMeters,
             currentElevationMeters = point.elevation,
+            liveBearingDegrees = liveBearing,
             accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null,
             pointCount = updated.size,
             waypointCount = recordedWaypoints.size,

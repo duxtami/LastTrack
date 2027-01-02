@@ -7,6 +7,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import LasTrack.duxtami.app.R
 import LasTrack.duxtami.app.core.map.MapAvailability
 import LasTrack.duxtami.app.core.model.AppPreferences
+import LasTrack.duxtami.app.core.model.CoordinateParser
 import LasTrack.duxtami.app.core.model.GeoPoint
 import LasTrack.duxtami.app.core.model.MapProviderId
 import LasTrack.duxtami.app.core.model.PlaceCategory
@@ -85,6 +86,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Accessible
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -104,6 +106,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
@@ -118,15 +123,16 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.automirrored.filled.StarHalf
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Terrain
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.AlertDialog
@@ -309,6 +315,8 @@ fun MapsScreen(
     var waypointDescInput by remember { mutableStateOf("") }
 
     var showSearchDialog by remember { mutableStateOf(false) }
+    var showSpeedometer by remember { mutableStateOf(false) }
+    var compassTarget by remember { mutableStateOf<Triple<String, Double, Double>?>(null) }
     var placeSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectedPlace by remember { mutableStateOf<SelectedMapPlace?>(null) }
 
@@ -623,7 +631,7 @@ fun MapsScreen(
     }
 
     val mapContentBackdrop = rememberLayerBackdrop()
-    val useRealGlassOnMapPills = useGlassPills && state.selected != MapProviderId.MAPBOX &&
+    val useRealGlassOnMapPills = useGlassPills &&
         state.selectedAvailability is MapAvailability.Ready && isGlassAllowed()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -634,57 +642,78 @@ fun MapsScreen(
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(48.dp))
-                        Text("Mapbox Satellite", style = MaterialTheme.typography.headlineSmall)
-                        Text("Connect your public Mapbox token to load satellite imagery and 3D terrain.", textAlign = TextAlign.Center)
-                        Button(onClick = { showMapboxSetup = true }) { Text("Connect Mapbox") }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(72.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        Text("Mapbox Satellite", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Add a free public Mapbox token (pk.…) for Satellite, 3D terrain, and journey replay — or switch to Google Maps, ArcGIS, or OpenStreetMap right away.",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = { showMapboxSetup = true }) { Text("Connect Mapbox Token") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) }) { Text("Google Maps") }
-                            TextButton(onClick = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) }) { Text("OpenStreetMap") }
+                            TextButton(onClick = { viewModel.selectProvider(MapProviderId.ARCGIS) }) { Text("ArcGIS") }
+                            TextButton(onClick = { viewModel.selectProvider(MapProviderId.OPEN_STREET_MAP) }) { Text("OSM") }
                         }
                     }
                 } else {
-                    MapboxLiveMap(
-                        modifier = Modifier.fillMaxSize(),
-                        basemapId = state.basemap?.id,
-                        initialCamera = state.cameraState,
-                        autoFitRouteId = state.autoFitPendingRouteId,
-                        geometry = state.routeGeometry,
-                        pinnedRoutes = state.pinnedRoutes,
-                        recordedPoints = state.recordedPoints,
-                        recordedSegmentStarts = state.recordedSegmentStarts,
-                        currentLocation = state.currentLocation,
-                        parkedBike = state.parkedBike,
-                        nearbyPois = state.nearbyPois,
-                        savedPlaces = state.savedPlaces,
-                        selectedPlace = selectedPlace,
-                        preferences = state.preferences,
-                        replaySample = replay.sample,
-                        replayCameraMode = replay.cameraMode,
-                        replayVehicle = replay.vehicle,
-                        onCreated = { activeMapbox = it },
-                        onSetup = { showMapboxSetup = true },
-                        onCameraChanged = viewModel::onCameraMoved,
-                        onAutoFitConsumed = viewModel::consumeAutoFit,
-                        onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
-                        onPoiClicked = { poi ->
-                            selectedPlace = SelectedMapPlace(poi.latitude, poi.longitude, poi.name,
-                                poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
-                                poi.categoryLabel, poi.suggestedCategory, poi.phone, poi.website,
-                                poi.openingHours, poi.cuisine, poi.operatorName, poi.wheelchair)
-                                .copy(details = poi.details)
-                        },
-                        onSavedPlaceClicked = { place ->
-                            selectedPlace = SelectedMapPlace(place.latitude, place.longitude, place.name,
-                                place.description.orEmpty(), place.displayCategory, place.category)
-                        },
-                        onMapClicked = { latitude, longitude ->
-                            replay.close()
-                            inspectCoordinate(latitude, longitude)
-                        },
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (useRealGlassOnMapPills) Modifier.layerBackdrop(mapContentBackdrop) else Modifier),
+                    ) {
+                        MapboxLiveMap(
+                            modifier = Modifier.fillMaxSize(),
+                            basemapId = state.basemap?.id,
+                            initialCamera = state.cameraState,
+                            autoFitRouteId = state.autoFitPendingRouteId,
+                            geometry = state.routeGeometry,
+                            pinnedRoutes = state.pinnedRoutes,
+                            recordedPoints = state.recordedPoints,
+                            recordedSegmentStarts = state.recordedSegmentStarts,
+                            currentLocation = state.currentLocation,
+                            parkedBike = state.parkedBike,
+                            nearbyPois = state.nearbyPois,
+                            savedPlaces = state.savedPlaces,
+                            selectedPlace = selectedPlace,
+                            preferences = state.preferences,
+                            replaySample = replay.sample,
+                            replayCameraMode = replay.cameraMode,
+                            replayVehicle = replay.vehicle,
+                            onCreated = { activeMapbox = it },
+                            onSetup = { showMapboxSetup = true },
+                            onFallbackProvider = { viewModel.selectProvider(MapProviderId.GOOGLE_MAPS) },
+                            onCameraChanged = viewModel::onCameraMoved,
+                            onAutoFitConsumed = viewModel::consumeAutoFit,
+                            onViewportChanged = { box, zoom -> viewModel.refreshVisiblePois(box.latSouth, box.lonWest, box.latNorth, box.lonEast, zoom, state.preferences.showMapPlaces) },
+                            onPoiClicked = { poi ->
+                                selectedPlace = SelectedMapPlace(poi.latitude, poi.longitude, poi.name,
+                                    poi.address ?: String.format(Locale.US, "%.5f, %.5f", poi.latitude, poi.longitude),
+                                    poi.categoryLabel, poi.suggestedCategory, poi.phone, poi.website,
+                                    poi.openingHours, poi.cuisine, poi.operatorName, poi.wheelchair)
+                                    .copy(details = poi.details)
+                            },
+                            onSavedPlaceClicked = { place ->
+                                selectedPlace = SelectedMapPlace(place.latitude, place.longitude, place.name,
+                                    place.description.orEmpty(), place.displayCategory, place.category)
+                            },
+                            onMapClicked = { latitude, longitude ->
+                                replay.close()
+                                inspectCoordinate(latitude, longitude)
+                            },
+                        )
+                    }
                 }
             } else {
                 Box(
@@ -835,7 +864,7 @@ fun MapsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Map Provider / Style Selector Pill (solid when glass OFF, Liquid Glass on osmdroid, frosted on Mapbox)
+                        // Map Provider / Style Selector Pill (solid when glass OFF, optical Liquid Glass on both osmdroid and Mapbox)
                         Surface(
                             shape = CircleShape,
                             color = pillColor,
@@ -999,6 +1028,13 @@ fun MapsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 IconButton(
                                     onClick = {
+                                        compassTarget = Triple(bike.note, bike.latitude, bike.longitude)
+                                    },
+                                ) {
+                                    Icon(Icons.Filled.Explore, contentDescription = "Compass to Bike", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(
+                                    onClick = {
                                         GoogleMapsLauncher.openCoordinates(context, bike.latitude, bike.longitude, bike.note)
                                     },
                                 ) {
@@ -1045,15 +1081,28 @@ fun MapsScreen(
                 ) {
                     Text(if (is3dActive) "2D" else "3D", fontWeight = FontWeight.Bold)
                 }
-                val mapOrientation = activeMapView?.let { runCatching { it.mapOrientation }.getOrDefault(0.0f) } ?: 0.0f
-                if (mapOrientation != 0.0f) {
+                val osmOrientation = activeMapView?.let { runCatching { it.mapOrientation }.getOrDefault(0.0f) } ?: 0.0f
+                val mbBearing = activeMapbox?.let { runCatching { it.bearing }.getOrDefault(0.0) } ?: 0.0
+                if (kotlin.math.abs(osmOrientation) > 0.5f || kotlin.math.abs(mbBearing) > 0.5) {
                     SmallFloatingActionButton(
-                        onClick = { activeMapView?.setMapOrientation(0.0f, true) },
+                        onClick = {
+                            activeMapView?.setMapOrientation(0.0f, true)
+                            activeMapbox?.resetNorth()
+                        },
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         elevation = FloatingActionButtonDefaults.elevation(3.dp),
                     ) {
                         Icon(Icons.Filled.Explore, contentDescription = "Reset North", tint = MaterialTheme.colorScheme.primary)
                     }
+                }
+
+                SmallFloatingActionButton(
+                    onClick = { showSpeedometer = true },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    elevation = FloatingActionButtonDefaults.elevation(3.dp),
+                ) {
+                    Icon(Icons.Filled.Speed, contentDescription = "Speedometer & HUD")
                 }
 
                 SmallFloatingActionButton(
@@ -1127,6 +1176,9 @@ fun MapsScreen(
                 var richInfo by remember(place.latitude, place.longitude, place.title, placesApiKey) {
                     mutableStateOf<PlaceRichInfo?>(null)
                 }
+                var placeWeather by remember(place.latitude, place.longitude) {
+                    mutableStateOf<PlaceWeather?>(null)
+                }
                 var isFetchingRich by remember(place.latitude, place.longitude, place.title, placesApiKey) {
                     mutableStateOf(true)
                 }
@@ -1134,6 +1186,10 @@ fun MapsScreen(
                     androidx.compose.runtime.mutableStateMapOf<String, Bitmap>()
                 }
                 var showAllHours by remember(place.latitude, place.longitude, place.title) { mutableStateOf(false) }
+
+                LaunchedEffect(place.latitude, place.longitude) {
+                    placeWeather = PlaceWeatherFetcher.fetchCurrent(place.latitude, place.longitude)
+                }
 
                 LaunchedEffect(place.latitude, place.longitude, place.title, place.isLoading, placesApiKey) {
                     if (place.trainData) {
@@ -1206,6 +1262,7 @@ fun MapsScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 ) {
                                     place.categoryLabel?.let { cat ->
                                         Surface(
@@ -1216,6 +1273,24 @@ fun MapsScreen(
                                                 text = cat,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    placeWeather?.let { w ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        ) {
+                                            Text(
+                                                text = buildString {
+                                                    append("${w.symbol} ${w.temperatureC.roundToInt()}°C · ${w.conditionLabel}")
+                                                    append(" · ${w.windSpeedKmh.roundToInt()} km/h")
+                                                    w.precipitationProbPercent?.takeIf { it > 0 }?.let { append(" · $it% rain") }
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                                                 maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             )
@@ -1365,12 +1440,60 @@ fun MapsScreen(
                                 Text("Save", maxLines = 1, softWrap = false)
                             }
                             FilledTonalButton(
+                                onClick = {
+                                    compassTarget = Triple(place.title, place.latitude, place.longitude)
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Filled.Explore, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Compass", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
                                 onClick = openExternalGoogleMaps,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.size(6.dp))
                                 Text("Google Maps", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    GoogleMapsLauncher.openInOtherMapApp(context, place.latitude, place.longitude, place.title)
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Open in…", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    GoogleMapsLauncher.copyToClipboard(
+                                        context,
+                                        "Coordinates",
+                                        GoogleMapsLauncher.formatDecimal(place.latitude, place.longitude),
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Copy", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    GoogleMapsLauncher.copyToClipboard(
+                                        context,
+                                        "DMS Coordinates",
+                                        GoogleMapsLauncher.formatDms(place.latitude, place.longitude),
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("DMS", maxLines = 1, softWrap = false)
                             }
                             effectivePhone?.let { phone ->
                                 FilledTonalButton(
@@ -1962,6 +2085,16 @@ fun MapsScreen(
                                     }
                                 }
                                 IconButton(
+                                    onClick = { showSpeedometer = true },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Speed,
+                                        contentDescription = "Open speedometer HUD",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
                                     onClick = { viewModel.setRecordingMinimized(true) },
                                     modifier = Modifier.size(30.dp),
                                 ) {
@@ -2135,70 +2268,145 @@ fun MapsScreen(
         }
     }
 
-    // --- Search Places Dialog ---
+    // --- Live GPS Speedometer & OLED HUD Mode ---
+    if (showSpeedometer) {
+        SpeedometerHudDialog(
+            stats = state.recordingStats,
+            isRecording = state.recordingStatus == RecordingStatus.RECORDING,
+            onDismiss = { showSpeedometer = false },
+        )
+    }
+
+    // --- Offline Point-to-Point Compass Guide ---
+    compassTarget?.let { (targetName, targetLat, targetLon) ->
+        CompassGuideDialog(
+            targetName = targetName,
+            targetLat = targetLat,
+            targetLon = targetLon,
+            currentLocation = state.currentLocation,
+            accuracyMeters = state.recordingStats.accuracyMeters,
+            onDismiss = { compassTarget = null },
+        )
+    }
+
+    // --- Expressive Search Places Bottom Sheet (with Quick Categories & Coordinate Jump) ---
     if (showSearchDialog) {
         var queryInput by remember { mutableStateOf("") }
         var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
         var isSearching by remember { mutableStateOf(false) }
 
-        AlertDialog(
-            onDismissRequest = { showSearchDialog = false },
-            title = { Text("Search Real Places") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = queryInput,
-                        onValueChange = {
-                            queryInput = it
-                            placeSearchJob?.cancel()
-                            if (it.length >= 2) {
-                                isSearching = true
-                                val center = activeMapView?.mapCenter
-                                val latitude = activeMapbox?.center?.latitude() ?: center?.latitude
-                                val longitude = activeMapbox?.center?.longitude() ?: center?.longitude
-                                val query = it
-                                placeSearchJob = scope.launch {
-                                    kotlinx.coroutines.delay(300)
-                                    val results = PlaceSearchManager.search(query, latitude, longitude)
-                                    if (queryInput == query) {
-                                        searchResults = results
-                                        isSearching = false
-                                    }
-                                }
-                            } else {
-                                searchResults = emptyList()
-                                isSearching = false
-                            }
-                        },
-                        placeholder = { Text("Search places, shops, streets, cities…") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (isSearching) {
-                                LoadingIndicator(modifier = Modifier.size(22.dp))
-                            } else if (queryInput.isNotEmpty()) {
-                                IconButton(onClick = { placeSearchJob?.cancel(); queryInput = ""; searchResults = emptyList(); isSearching = false }) {
-                                    Icon(Icons.Filled.Clear, contentDescription = "Clear")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        fun runSearch(raw: String) {
+            queryInput = raw
+            placeSearchJob?.cancel()
+            val trimmed = raw.trim()
+            if (trimmed.length >= 2) {
+                val parsed = CoordinateParser.parse(trimmed)
+                if (parsed != null) {
+                    searchResults = listOf(
+                        PlaceSearchResult(
+                            title = parsed.suggestedName ?: "Coordinates",
+                            subtitle = GoogleMapsLauncher.formatDecimal(parsed.latitude, parsed.longitude),
+                            categoryLabel = "Exact Pin",
+                            latitude = parsed.latitude,
+                            longitude = parsed.longitude,
+                        ),
                     )
+                    isSearching = false
+                    return
+                }
+                isSearching = true
+                val center = activeMapView?.mapCenter
+                val latitude = activeMapbox?.center?.latitude() ?: center?.latitude
+                val longitude = activeMapbox?.center?.longitude() ?: center?.longitude
+                placeSearchJob = scope.launch {
+                    kotlinx.coroutines.delay(280)
+                    val results = PlaceSearchManager.search(trimmed, latitude, longitude)
+                    if (queryInput.trim() == trimmed) {
+                        searchResults = results
+                        isSearching = false
+                    }
+                }
+            } else {
+                searchResults = emptyList()
+                isSearching = false
+            }
+        }
 
+        ModalBottomSheet(
+            onDismissRequest = { showSearchDialog = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Search Places", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = queryInput,
+                    onValueChange = ::runSearch,
+                    placeholder = { Text("Search places, addresses, or paste lat, lon…") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (isSearching) {
+                            LoadingIndicator(modifier = Modifier.size(22.dp))
+                        } else if (queryInput.isNotEmpty()) {
+                            IconButton(onClick = { placeSearchJob?.cancel(); queryInput = ""; searchResults = emptyList(); isSearching = false }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val quickCategories = listOf(
+                    "Restaurant" to Icons.Filled.Restaurant,
+                    "Fuel" to Icons.Filled.LocalGasStation,
+                    "Parking" to Icons.Filled.LocalParking,
+                    "Hospital" to Icons.Filled.LocalHospital,
+                    "Station" to Icons.Filled.Train,
+                    "ATM" to Icons.Filled.AccountBalance,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickCategories.forEach { (label, icon) ->
+                        Surface(
+                            onClick = { runSearch(label) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (searchResults.isNotEmpty()) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 280.dp),
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         items(searchResults) { result ->
-                            ListItem(
-                                overlineContent = result.categoryLabel?.let { { Text(it, color = MaterialTheme.colorScheme.primary) } },
-                                headlineContent = { Text(result.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(result.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.clickable {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth().clickable {
                                     showSearchDialog = false
                                     selectedPlace = SelectedMapPlace(
                                         latitude = result.latitude,
@@ -2216,7 +2424,7 @@ fun MapsScreen(
                                         selectedPlace = SelectedMapPlace(
                                             latitude = result.latitude,
                                             longitude = result.longitude,
-                                            title = result.title,
+                                            title = if (result.categoryLabel == "Exact Pin") details.name.ifBlank { result.title } else result.title,
                                             address = details.address.ifBlank { result.subtitle },
                                             categoryLabel = result.categoryLabel ?: details.categoryLabel,
                                             suggestedCategory = details.suggestedCategory,
@@ -2230,19 +2438,26 @@ fun MapsScreen(
                                         )
                                     }
                                 },
-                            )
-                            HorizontalDivider()
+                            ) {
+                                ListItem(
+                                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+                                    overlineContent = result.categoryLabel?.let { { Text(it, color = MaterialTheme.colorScheme.primary) } },
+                                    headlineContent = { Text(result.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = { Text(result.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
                         }
                     }
+                } else if (!isSearching && queryInput.trim().length >= 2) {
+                    Text(
+                        "No matches found. Try another keyword or paste exact coordinates.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showSearchDialog = false }) {
-                    Text("Close")
-                }
-            },
-        )
+            }
+        }
     }
 
     // --- Material 3 Expressive Segmented Provider and Style BottomSheet ---
@@ -3171,9 +3386,10 @@ fun LiveMapView(
         }
         compassOverlayRef = null
         if (preferences.showCompass) {
+            val dm = context.resources.displayMetrics
             val compass = CompassOverlay(context, InternalCompassOrientationProvider(context), mapView).apply {
                 enableCompass()
-                setCompassCenter(42f, 220f)
+                setCompassCenter(28f * dm.density, 148f * dm.density)
             }
             mapView.overlays.add(compass)
             compassOverlayRef = compass

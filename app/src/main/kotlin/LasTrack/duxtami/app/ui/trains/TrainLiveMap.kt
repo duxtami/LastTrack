@@ -118,7 +118,7 @@ internal fun TrainLiveMap(
         }
     }
     val motion = remember(journey, route) { journey?.let { TrainMotion(it, route.orEmpty()) } }
-    val initial = remember { journey?.report?.coordinates?.let { MapCameraState(it.latitude, it.longitude, 13.0) } ?: MapCameraState(zoom = 3.2) }
+    val initial = remember { journey?.report?.coordinates?.let { MapCameraState(it.latitude, it.longitude, 13.0) } ?: MapCameraState(zoom = 4.6) }
     val picked = selected
     val displayed = motion?.positionAt(Instant.now())
     val center = displayed?.point ?: picked?.positionAt(Instant.now())
