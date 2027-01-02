@@ -58,6 +58,7 @@ data class MapsUiState(
     val autoFitPendingRouteId: String? = null,
     val pendingMapTarget: PendingMapTarget? = null,
     val isNavigating: Boolean = false,
+    val streetDestination: String? = null,
     val travelMode: RouteTravelMode = RouteTravelMode.DRIVE,
     val directionsPlan: RouteDirectionsPlan? = null,
     val navigationProgress: RouteNavigationProgress? = null,
@@ -328,6 +329,42 @@ class MapsViewModel @Inject constructor(
         progress
     }.flowOn(Dispatchers.Default)
 
+    private class StreetTrip(
+        val name: String, val mode: RouteTravelMode, val geometry: RouteGeometry, val plan: RouteDirectionsPlan,
+    )
+    private val streetTrip = MutableStateFlow<StreetTrip?>(null)
+    private val streetProgress: Flow<Pair<StreetTrip?, RouteNavigationProgress?>> = streetTrip.flatMapLatest { route ->
+        var previous: RouteNavigationProgress? = null
+        recordingManager.currentLocation.map { fix ->
+            val snap = if (route == null || fix == null) null else RouteDirectionsEngine.snapToRoute(
+                userLat = fix.latitude, userLon = fix.longitude, plan = route.plan,
+                previousPointIndex = previous?.closestPointIndex,
+                userBearingDegrees = recordingManager.stats.value.liveBearingDegrees?.toDouble(),
+                wasOffRoute = previous?.isOffRoute == true,
+            )
+            previous = snap
+            route to snap
+        }
+    }.flowOn(Dispatchers.Default)
+
+    // A one-off directions request stays in memory and never changes a saved recording.
+    internal suspend fun directionsTo(target: StopPin, mode: RouteTravelMode): Boolean {
+        val origin = recordingManager.currentLocation.value ?: return false
+        if (System.currentTimeMillis() - (origin.timestamp ?: 0L) !in 0L..10000L ||
+            (recordingManager.stats.value.accuracyMeters ?: 100f) > 35f) return false
+        val points = ApproachRouteFetcher.fetchApproachPath(origin, GeoPoint(target.lat,target.lon),mode)
+        if (points.size < 2) return false
+        val trip = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            val segment = LasTrack.duxtami.app.core.model.GeoSegmentBuilder(points.size)
+            points.forEach { segment.add(it.latitude,it.longitude) }
+            val geometry = RouteGeometry(listOf(segment.build(target.name,LasTrack.duxtami.app.core.model.SegmentKind.ROUTE)),emptyList())
+            StreetTrip(target.name,mode,geometry,RouteDirectionsEngine.buildPlan(geometry))
+        }
+        sessionState.stopNavigation()
+        streetTrip.value = trip
+        return true
+    }
+
     val uiState: StateFlow<MapsUiState> = combine(
         baseMapFlow,
         recordingStateFlow,
@@ -355,10 +392,17 @@ class MapsViewModel @Inject constructor(
             navigationProgress = navProgress,
             cameraState = nav.camera,
         )
+    }.combine(streetProgress) { state, (route, progress) ->
+        if (route == null) state else state.copy(
+            route = null, routeGeometry = route.geometry, directionsPlan = route.plan,
+            travelMode = route.mode, navigationProgress = progress, isNavigating = true,
+            streetDestination = route.name, autoFitPendingRouteId = null,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapsUiState())
 
     fun handleIncomingRoute(routeId: String?, startNavigation: Boolean) {
         if (routeId.isNullOrBlank()) return
+        streetTrip.value = null
         val changed = sessionState.activeRouteId.value != routeId
         if (changed) {
             onlineApproach = false
@@ -480,12 +524,14 @@ class MapsViewModel @Inject constructor(
     }
 
     fun stopRouteNavigation() {
+        streetTrip.value = null
         lastSnapIndex = null
         lastWasOffRoute = false
         sessionState.stopNavigation()
     }
 
     fun flipActiveRoute() {
+        if (streetTrip.value != null) return
         val routeId = sessionState.activeRouteId.value ?: return
         lastSnapIndex = null
         lastWasOffRoute = false
@@ -523,6 +569,10 @@ class MapsViewModel @Inject constructor(
         viewModelScope.launch {
             preferences.update { it.withProviderBasemap(it.mapProvider, id) }
         }
+    }
+
+    fun setShowTrains(enabled: Boolean) {
+        viewModelScope.launch { preferences.update { it.copy(showLiveTrains = enabled) } }
     }
 
     fun setShowMapPlaces(enabled: Boolean) {

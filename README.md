@@ -104,13 +104,53 @@ Unsupported KML geometry (polygons, models, network links, overlays) is skipped,
 
 ## Maps, sharing and recording
 
-Home, Maps, Explore and Saved Places are the main navigation tabs. Settings persists the selected provider,
+Home, Maps and Saved Places are the main navigation tabs. Settings persists the selected provider,
 style and map controls. Saved places support custom icons, persistent marker colors and backups.
 GPX/KML/KMZ files can be opened or shared into the app, including multiple shared attachments.
 Shared Google Maps links resolve coordinates and can be inspected on the selected map or saved.
 Apple Maps coordinate links and OpenStreetMap marker or map-view links also open offline, without
 an account or an extra map SDK. Explicit markers take priority over the map camera; ambiguous
 destinations are rejected instead of saving the wrong pin.
+
+## Finding your way
+
+* **Maps → Plan trip** selects a start and destination. Pick a recent or saved
+  place, search, or use the map center. Tap either end of a journey leg to see
+  that stop. Transitous receives your endpoints when you request an online
+  plan. Availability varies. Earliest arrival sorts by arrival time. Comfort
+  adds 15 minutes per change and 2 seconds per walking metre to the score,
+  without changing the displayed times or claiming to know occupancy.
+  [Transitous sources](https://transitous.org/sources/) and
+  [OpenStreetMap attribution](https://www.openstreetmap.org/copyright).
+* **Kolkata offline** uses an independent October 2026 community GTFS snapshot
+  through 6 October 2027. Search for Behala Chowrasta and Salt Lake. The local
+  planner searches up to two transfers within six hours on the selected service
+  day. It uses a typical half-headway wait for frequency-based services. Walking
+  gaps are straight-line estimates. Some stop coordinates and schedules are
+  missing. Check official notices before travel.
+* **Maps → Stops & roads** checks the map center for nearby public transport,
+  traffic signals, parking, signed restrictions and public traffic offices.
+  These are community map features, not a live feed of closures or personnel.
+* Open a place and choose **Navigate from my location** to request a walking,
+  cycling or car route from FOSSGIS. Turns and ETAs are estimates. A car
+  profile cannot represent motorcycle restrictions. A temporary trip does
+  not change the saved route. The alternative **Directions** action opens
+  the selected pin in the bundled planner for voice guidance and advanced options.
+* Choose **North up** for a flat view. Mapbox also offers **3D follow**,
+  **Near** and **Far**. Drag to suspend follow. GPS accuracy and fix age are
+  separate from camera interpolation. For saved paths, the optional network
+  connection to the start requires consent. Route geometry is preserved.
+* **Maps → layers → Offline maps** downloads a square around the center
+  using Mapbox style packs and tile regions with the chosen zoom range.
+  Select Wi-Fi only to require unmetered Wi-Fi. Choose the same style or
+  use Open in the list. Keep the app running during download. This feature
+  uses the existing public token and is subject to SDK and account limits.
+  GPS capture works without data. Downloads do not supply offline road
+  routing, train updates or global transit timetables.
+* **Maps → Trains → select a service → I’m on this train** compares fresh phone
+  GPS with station coordinates. The between-stop fraction is approximate.
+  Leave this screen open for the proximity alert. Two recent accurate fixes
+  within 650 m are required. No cell-tower database is used.
 
 ## Intentionally postponed
 
@@ -120,7 +160,7 @@ connection.
 
 ## Explore: MY OSM
 
-The **Explore** tab bundles MY OSM's actual React/MapLibre application locally,
+The **Maps → Explore layers** action opens MY OSM's actual React/MapLibre application locally,
 including its original category symbols and menus. It is available without a
 Mapbox token. It includes place search and details, category filtering, home/work
 shortcuts, recent searches, opening hours, transit departures and journeys,

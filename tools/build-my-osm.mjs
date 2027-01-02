@@ -32,6 +32,40 @@ function transformSource(relativePath, transform) {
 transformSource('src/main.tsx', (source) => source.replace(
   "import './index.css'", "import './index.css'\nimport './lasttrack.css'\nimport './lasttrack'",
 ));
+// The public OpenFreeMap allowance is per user-started region, including updates.
+// Leave headroom for tile-size uncertainty. Count bytes again during transfer.
+transformSource('src/services/offline/download.ts', (source) => source
+  .replace('const PARALLEL = 6;', 'const PARALLEL = 4;')
+  .replace('const template = await resolveVectorTemplate();', `
+      if (footprintTiles(region, region.vectorMaxZoom).length > 3000) {
+        throw new Error("OpenFreeMap limit · choose a smaller area or lower zoom");
+      }
+      let vectorBytes = 0;
+      let limitReached = false;
+      const template = await resolveVectorTemplate();`)
+  .replace('if (blob && !working.aborted) {', `
+          if (ref.kind === "vector" && blob) {
+            vectorBytes += blob.size;
+            if (vectorBytes > 45000000) {
+              limitReached = true;
+              stop.abort();
+              return;
+            }
+          }
+          if (blob && !working.aborted) {`)
+  .replace('if (writeFailure) throw writeFailure;', `
+      if (limitReached) throw new Error("OpenFreeMap size limit · choose a smaller area");
+      if (writeFailure) throw writeFailure;`));
+transformSource('src/components/DownloadPanel.tsx', (source) =>
+  'import { footprintTiles } from "../services/offline/tiles";\n' + source
+    .replace('const heavy = estimate.bytes', `
+      const tooLarge = estimate.vector > 45000000 ||
+        (!!selection && footprintTiles(selection, vectorZoom).length > 3000);
+      const heavy = estimate.bytes`)
+    .replace('{t("download.launch")}', '{tooLarge ? "Choose a smaller area · OpenFreeMap limit 3,000 tiles / 50 MB" : t("download.launch")}')
+    .replace('<button className="download-launch" onClick={launch} disabled={!bbox}>', `
+              <button className="download-launch" onClick={launch} disabled={!bbox || tooLarge}>`));
+
 transformSource('src/App.tsx', (source) => source.replace(
   '  function handleSelectFromSearchOrMap(place: Place) {',
   `

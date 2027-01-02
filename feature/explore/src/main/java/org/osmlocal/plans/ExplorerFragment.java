@@ -104,6 +104,9 @@ public class ExplorerFragment extends BridgeFragment {
     protected void load(Bundle savedInstanceState) {
         try {
             super.load(savedInstanceState);
+            android.webkit.WebSettings settings = bridge.getWebView().getSettings();
+            settings.setUserAgentString(settings.getUserAgentString() +
+                " LastTrack/0.5.0 (+https://github.com/duxtami/LastTrack)");
             bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {

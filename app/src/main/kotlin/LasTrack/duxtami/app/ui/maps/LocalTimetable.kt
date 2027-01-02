@@ -50,6 +50,8 @@ internal class LocalTimetable(input: InputStream) {
         }
     }
 
+    private val interchanges = stops.entries.groupBy { it.value.name }
+
     fun search(text: String): List<StopPin> {
         fun key(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
         val q = key(text)
@@ -124,7 +126,7 @@ internal class LocalTimetable(input: InputStream) {
                 link(id,180)
                 links[id]?.forEach { (target, min) -> link(target,min) }
                 // Only link duplicate stop IDs at the same named interchange.
-                for ((other,pin) in stops) if (id != other && last.to.name == pin.name && last.to.distance(pin) < 100 &&
+                for ((other,pin) in interchanges[last.to.name].orEmpty()) if (id != other && last.to.distance(pin) < 100 &&
                     links[id]?.containsKey(other) != true) link(other,240)
             }
             reachable = transfers

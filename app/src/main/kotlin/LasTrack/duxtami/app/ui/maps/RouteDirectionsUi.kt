@@ -573,6 +573,7 @@ internal fun GoogleMapsDirectionsPage(
  */
 @Composable
 internal fun GoogleMapsNavBanner(
+    locked: Boolean = false,
     plan: RouteDirectionsPlan,
     progress: RouteNavigationProgress?,
     onFlipRoute: () -> Unit,
@@ -678,7 +679,7 @@ internal fun GoogleMapsNavBanner(
                     )
                 }
 
-                IconButton(
+                if (!locked) IconButton(
                     onClick = onFlipRoute,
                     modifier = Modifier.size(38.dp),
                 ) {
@@ -848,6 +849,7 @@ internal fun GoogleMapsNavBottomBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GoogleMapsDirectionsStepsSheet(
+    locked: Boolean = false,
     plan: RouteDirectionsPlan,
     progress: RouteNavigationProgress?,
     travelMode: RouteTravelMode,
@@ -885,7 +887,7 @@ internal fun GoogleMapsDirectionsStepsSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                FilledTonalIconButton(onClick = onFlipRoute) {
+                if (!locked) FilledTonalIconButton(onClick = onFlipRoute) {
                     Icon(Icons.Filled.SwapVert, contentDescription = "Flip route A ↔ B")
                 }
             }
@@ -896,7 +898,7 @@ internal fun GoogleMapsDirectionsStepsSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RouteTravelMode.entries.filterNot { it == RouteTravelMode.BIKE }.forEach { mode ->
+                RouteTravelMode.entries.filter { it != RouteTravelMode.BIKE && (!locked || it == travelMode) }.forEach { mode ->
                     val selected = mode == travelMode
                     Surface(
                         onClick = { onSelectTravelMode(mode) },

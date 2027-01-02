@@ -59,6 +59,7 @@ object ApproachRouteFetcher {
         } finally { singleRequest.unlock() }
         val roadPoints = runCatching {
             val conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 connectTimeout = 4500
                 readTimeout = 4500
                 setRequestProperty("User-Agent", USER_AGENT)
@@ -82,7 +83,7 @@ object ApproachRouteFetcher {
                     val pair = coords.optJSONArray(i) ?: continue
                     val lon = pair.optDouble(0, Double.NaN)
                     val lat = pair.optDouble(1, Double.NaN)
-                    if (!lat.isNaN() && !lon.isNaN()) add(GeoPoint(lat, lon))
+                    if (lat in -90.0..90.0 && lon in -180.0..180.0) add(GeoPoint(lat, lon)) else return@runCatching emptyList<GeoPoint>()
                 }
             }
         }.getOrDefault(emptyList())

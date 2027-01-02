@@ -216,7 +216,11 @@ internal fun MainMapTrainStatus(state: MainMapTrainState, onShowTrains: (() -> U
     val selected = state.selected
     val observation = selected?.observedAt ?: state.network?.updatedAt
     val stale = observation == null || Instant.now().isAfter(observation.plusSeconds(1800))
-    val positionLabel = if (stale || state.error != null || selected?.live == false) "Last known position" else "Estimated position"
+    val positionLabel = when {
+        stale || state.error != null || selected?.live == false -> "Last known position"
+        selected != null && selected.positionAt(Instant.now()) == selected.coordinates -> "Reported position"
+        else -> "Estimated between reports"
+    }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
@@ -244,6 +248,7 @@ internal fun MainMapTrainStatus(state: MainMapTrainState, onShowTrains: (() -> U
                     Text(
                         when {
                             detail.isNotEmpty() -> "$detail · $positionLabel"
+                            selected != null -> positionLabel
                             state.network == null && state.loading -> "Fetching the latest reported train positions"
                             state.network == null -> "Check the connection and retry below"
                             state.network?.trains?.isEmpty() == true -> "The provider has no positions to display right now"

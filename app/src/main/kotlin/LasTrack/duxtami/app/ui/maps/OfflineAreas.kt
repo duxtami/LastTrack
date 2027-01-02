@@ -49,6 +49,7 @@ internal object OfflineAreas {
     private var task: Cancelable? = null
     private var generation = 0
     private var configured = false
+    private var incomplete = emptySet<String>()
 
     fun attach() {
         if (configured) return
@@ -60,12 +61,19 @@ internal object OfflineAreas {
     fun refresh() {
         store.getAllTileRegions { result ->
             main.post {
-                if (result.isValue) saved.value = result.value.orEmpty().mapNotNull { region ->
-                    Area.parse(region.id)?.let { it to region.completedResourceSize }
+                if (result.isValue) {
+                    val regions = result.value.orEmpty()
+                    incomplete = regions.filter { it.completedResourceCount < it.requiredResourceCount ||
+                        it.requiredResourceCount == 0L }.map { it.id }.toSet()
+                    saved.value = regions.mapNotNull { region ->
+                        Area.parse(region.id)?.let { it to region.completedResourceSize }
+                    }
                 } else status.value = "Couldn’t read downloaded regions."
             }
         }
     }
+
+    fun isComplete(area: Area) = area.id !in incomplete
 
     fun delete(area: Area) {
         if (active.value) return
@@ -95,7 +103,7 @@ internal object OfflineAreas {
             val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
             when {
                 caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true -> cancel("Connect to the internet and retry.")
-                wifiOnly && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> cancel("Waiting for Wi-Fi. Reconnect and retry.")
+                wifiOnly && (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) -> cancel("Connect to unmetered Wi-Fi and retry.")
                 app.filesDir.usableSpace < 300L * 1024 * 1024 -> cancel("Free at least 300 MB of storage and retry.")
                 else -> return true
             }

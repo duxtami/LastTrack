@@ -66,7 +66,7 @@ internal object Transit {
                             leg.optBoolean("realTime") -> "Realtime update"
                             else -> "Scheduled"
                         }, if (walk) leg.optInt("distance") else 0,
-                        a.field("track").ifBlank { a.field("scheduledTrack") },
+                        if (walk) "" else a.field("track").ifBlank { a.field("scheduledTrack") },
                         zone = a.field("tz"), endZone = b.field("tz"))
                 }
                 Trip(rides).takeIf { rides.any { it.line != "Walk" } }

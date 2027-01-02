@@ -113,14 +113,21 @@ internal fun MapTools(
     val end = target
     if (end != null) {
         fun plan(local: Boolean) {
+            val start = if (origin.name == "My location") state.currentLocation?.takeIf {
+                System.currentTimeMillis() - (it.timestamp ?: 0L) in 0..15000L
+            }?.let { StopPin("My location",it.latitude,it.longitude) } else origin
+            if (start == null) {
+                message = "Waiting for a fresh fix. Pick another start or try again."
+                return
+            }
             busy = true
             trips = emptyList()
             message = ""
             scope.launch {
                 val response = withContext(Dispatchers.IO) {
                     runCatching {
-                        if (local) requireNotNull(feed).plan(origin,end,Instant.now())
-                        else Transit.request(origin,end,ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName ?: "0.5.0")
+                        if (local) requireNotNull(feed).plan(start,end,Instant.now())
+                        else Transit.request(start,end,ctx.packageManager.getPackageInfo(ctx.packageName,0).versionName ?: "0.5.0")
                     }
                 }
                 trips = response.getOrDefault(emptyList())
@@ -212,7 +219,8 @@ internal fun MapTools(
         Text(styles[region.style].orEmpty() + " · " + bytes / 1048576 + " MB · z8–" + region.zoom)
         Text(StopPin("",region.lat,region.lon).query() + " · " + region.radiusKm*2 + " km")
         Choices {
-            TextButton({ open(region) }) { Text("Open") }
+            if (OfflineAreas.isComplete(region)) TextButton({ open(region) }) { Text("Open") }
+            else Text("Incomplete · update to retry")
             TextButton({ OfflineAreas.start(context,region,wifi) },enabled = !active) { Text("Update") }
             TextButton({ OfflineAreas.delete(region) },enabled = !active) { Text("Delete") }
         }

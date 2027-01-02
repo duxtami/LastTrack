@@ -10,6 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import LasTrack.duxtami.app.core.parser.RouteTravelMode
 
 enum class LiveCamera(val label: String, val zoom: Double, val pitch: Double) {
     FREE("Free",16.0,0.0), NORTH("North up",16.0,0.0),
@@ -41,6 +43,8 @@ enum class LiveCamera(val label: String, val zoom: Double, val pitch: Double) {
             if (!state.isNavigating && camera == LiveCamera.FREE) {
                 FilledTonalButton(onTrip) { Text("Plan trip") }
             }
+            state.streetDestination?.let { Text(it, maxLines = 1, modifier = Modifier.widthIn(max = 142.dp),
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
             TextButton({ select(if (camera == LiveCamera.FREE) LiveCamera.NORTH else LiveCamera.FREE) }) {
                 Text(fix,style = MaterialTheme.typography.labelMedium)
             }
@@ -51,5 +55,35 @@ enum class LiveCamera(val label: String, val zoom: Double, val pitch: Double) {
             TextButton(onTrains) { Text("Trains") }
             TextButton(onExplore) { Text("Explore layers") }
         }
+    }
+}
+
+@Composable internal fun StreetDirections(target: StopPin, model: MapsViewModel, start: () -> Unit) {
+    var prompt by remember(target) { mutableStateOf(false) }
+    var busy by remember(target) { mutableStateOf(false) }
+    var failed by remember(target) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        FilledTonalButton({ prompt = !prompt }, enabled = !busy) {
+            Text(if (busy) "Finding a route…" else "Navigate from my location")
+        }
+        if (prompt) {
+            Text("Send these two points to routing.openstreetmap.de. Uses OpenStreetMap roads and estimated turns. Follow local signs.",
+                style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(RouteTravelMode.WALK,RouteTravelMode.CYCLE,RouteTravelMode.DRIVE).forEach { mode ->
+                    Button({
+                        busy = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                if (model.directionsTo(target,mode)) start() else failed = true
+                            } finally { busy = false }
+                        }
+                    },enabled = !busy) { Text(mode.label) }
+                }
+            }
+        }
+        if (failed) Text("No route. Check precise GPS, network and destination distance, then retry.",color = MaterialTheme.colorScheme.error)
     }
 }

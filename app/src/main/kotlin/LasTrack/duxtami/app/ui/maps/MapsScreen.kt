@@ -1053,7 +1053,9 @@ internal fun MapsScreen(
                             liveCamera = it
                         })
                 }
-                if (trainsEnabled) MainMapTrainStatus(
+                if (trainsEnabled && !replay.isActive && (mapTrains.selected != null ||
+                    !state.isNavigating && state.recordingStatus == RecordingStatus.IDLE &&
+                    state.cameraState.latitude in 6.0..38.0 && state.cameraState.longitude in 67.0..98.0)) MainMapTrainStatus(
                     state = mapTrains,
                     onShowTrains = {
                         val originLat = state.currentLocation?.latitude ?: state.cameraState.latitude
@@ -1080,6 +1082,7 @@ internal fun MapsScreen(
                 if (state.isNavigating && activePlan != null) {
                     GoogleMapsNavBanner(
                         plan = activePlan,
+                        locked = state.streetDestination != null,
                         progress = state.navigationProgress,
                         onFlipRoute = {
                             viewModel.flipActiveRoute()
@@ -1403,6 +1406,12 @@ internal fun MapsScreen(
                                 selectedPlace = null
                                 onExplore(StopPin(place.title,place.latitude,place.longitude))
                             }) { Text("Directions") }
+                        }
+                        if (!replay.isActive) {
+                            StreetDirections(StopPin(place.title,place.latitude,place.longitude),viewModel) {
+                                selectedPlace = null
+                                liveCamera = if (activeMapbox == null) LiveCamera.NORTH else LiveCamera.FOLLOW
+                            }
                         }
                         // Title + badges + close
                         Row(
@@ -2669,6 +2678,10 @@ internal fun MapsScreen(
                     TextButton({ showProviders = false; onExplore(null) }) { Text("Explore layers") }
                     TextButton({ showProviders = false; tool = MapTool.ROADS }) { Text("Road information") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(state.preferences.showLiveTrains,viewModel::setShowTrains)
+                    Text("Live train layer · Indian Railways via Loko")
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3111,6 +3124,7 @@ internal fun MapsScreen(
     if (showNavStepsSheet && sheetPlan != null) {
         GoogleMapsDirectionsStepsSheet(
             plan = sheetPlan,
+            locked = state.streetDestination != null,
             progress = state.navigationProgress,
             travelMode = state.travelMode,
             onSelectTravelMode = viewModel::selectTravelMode,
