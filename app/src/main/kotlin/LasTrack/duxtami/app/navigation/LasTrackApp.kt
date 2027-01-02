@@ -147,7 +147,6 @@ private data class TopLevel(
 private val topLevelDestinations = listOf(
     TopLevel(Routes.HOME, Routes.HOME, R.string.nav_home, Icons.Outlined.Home, Icons.Filled.Home),
     TopLevel(Routes.MAPS_PATTERN, Routes.MAPS, R.string.nav_maps, Icons.Outlined.Map, Icons.Filled.Map),
-    TopLevel(Routes.EXPLORE, Routes.EXPLORE, R.string.nav_explore, Icons.Outlined.Explore, Icons.Filled.Explore),
     TopLevel(Routes.SAVED, Routes.SAVED, R.string.nav_saved_places, Icons.Outlined.Place, Icons.Filled.Place),
 )
 
@@ -217,7 +216,8 @@ fun LasTrackApp(
 
         LaunchedEffect(openExplore) {
             if (openExplore) {
-                navController.navigateTopLevel(Routes.EXPLORE)
+                navController.navigateTopLevel(Routes.MAPS)
+                navController.navigate(Routes.EXPLORE) { launchSingleTop = true }
                 onConsumeExploreRequest()
             }
         }
@@ -657,6 +657,12 @@ private fun AppNavHost(
                 runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
             }
             MapsScreen(
+                onTrains = { navController.navigate(Routes.TRAINS) },
+                onExplore = { pin ->
+                    navController.currentBackStackEntry?.savedStateHandle?.set("destinationPin",
+                        pin?.let { arrayOf(it.name,it.lat.toString(),it.lon.toString()) })
+                    navController.navigate(Routes.EXPLORE)
+                },
                 targetLat = lat,
                 targetLon = lon,
                 targetTitle = title,
@@ -667,7 +673,10 @@ private fun AppNavHost(
             )
         }
         composable(Routes.EXPLORE) {
-            ExplorerScreen(onOpenSettings = { navController.navigate(Routes.SETTINGS) })
+            val data = remember { navController.previousBackStackEntry?.savedStateHandle?.get<Array<String>>("destinationPin") }
+            ExplorerScreen(destination = data?.let {
+                LasTrack.duxtami.app.ui.maps.StopPin(it[0],it[1].toDouble(),it[2].toDouble())
+            }, onBack = { navController.popBackStack() }, onOpenSettings = { navController.navigate(Routes.SETTINGS) })
         }
         composable(Routes.TRAINS) {
             TrainsScreen(

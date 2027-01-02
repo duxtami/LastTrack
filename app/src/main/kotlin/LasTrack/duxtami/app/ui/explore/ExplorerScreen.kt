@@ -63,7 +63,9 @@ class ExplorerViewModel @Inject constructor(preferencesRepository: PreferencesRe
 }
 
 @Composable
-fun ExplorerScreen(
+internal fun ExplorerScreen(
+    destination: LasTrack.duxtami.app.ui.maps.StopPin? = null,
+    onBack: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     viewModel: ExplorerViewModel = hiltViewModel(),
 ) {
@@ -74,6 +76,9 @@ fun ExplorerScreen(
     var failure by remember { mutableStateOf<String?>(null) }
     var reloadGeneration by remember { mutableIntStateOf(0) }
     val appearance = JSONObject()
+        .put("destination", destination?.let {
+            JSONObject().put("name",it.name).put("lat",it.lat).put("lon",it.lon)
+        })
         .put("accent", colors.primary.cssColor())
         .put("onAccent", colors.onPrimary.cssColor())
         .put("surface", colors.surface.cssColor())
@@ -93,9 +98,9 @@ fun ExplorerScreen(
             .then(if (glassNavigation) Modifier.navigationBarsPadding() else Modifier),
     ) {
         TopAppBar(
-            title = { Text("Explore") },
+            title = { Text("Directions & layers") },
             navigationIcon = {
-                Icon(Icons.Outlined.Explore, contentDescription = null, modifier = Modifier.padding(start = 16.dp))
+                androidx.compose.material3.TextButton(onClick = onBack) { Text("Map") }
             },
             actions = {
                 IconButton(onClick = onOpenSettings) {

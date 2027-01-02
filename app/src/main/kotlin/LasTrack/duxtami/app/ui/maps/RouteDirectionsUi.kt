@@ -274,7 +274,7 @@ internal fun GoogleMapsDirectionsPage(
                                             isLoadingApproach -> "Routing from your live location…"
                                             hasLiveLocation && approachDist > 25.0 ->
                                                 "Your location (${Formatters.distance(approachDist)} to start)"
-                                            hasLiveLocation -> "Your location (at route start)"
+                                            hasLiveLocation -> "Saved path · tap for online route to start"
                                             else -> "Waiting for live GPS (tap to retry)"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -334,7 +334,7 @@ internal fun GoogleMapsDirectionsPage(
                             .padding(horizontal = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        RouteTravelMode.entries.forEach { mode ->
+                        RouteTravelMode.entries.filterNot { it == RouteTravelMode.BIKE }.forEach { mode ->
                             val selected = mode == travelMode
                             val modeSec = plan?.estimateTotalDurationSeconds(mode)
                                 ?: (totalDist / mode.speedMetersPerSecond).toLong().coerceAtLeast(1L)
@@ -896,7 +896,7 @@ internal fun GoogleMapsDirectionsStepsSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RouteTravelMode.entries.forEach { mode ->
+                RouteTravelMode.entries.filterNot { it == RouteTravelMode.BIKE }.forEach { mode ->
                     val selected = mode == travelMode
                     Surface(
                         onClick = { onSelectTravelMode(mode) },

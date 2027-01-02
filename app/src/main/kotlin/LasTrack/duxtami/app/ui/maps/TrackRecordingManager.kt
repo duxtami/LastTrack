@@ -129,6 +129,16 @@ class TrackRecordingManager @Inject constructor(
     private var secondaryRegistered = false
     @Volatile private var appInForeground = true
 
+    private var latestFixNanos = 0L
+
+    private fun Location.observationTime() = System.currentTimeMillis() -
+        ((SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L).coerceAtLeast(0L)
+
+    private fun Location.course() = bearing.takeIf {
+        hasBearing() && it.isFinite() && (!hasSpeed() || speed >= 0.8f) &&
+            (!hasBearingAccuracy() || bearingAccuracyDegrees < 40f)
+    }
+
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             val nowNanos = SystemClock.elapsedRealtimeNanos()
@@ -143,23 +153,24 @@ class TrackRecordingManager @Inject constructor(
                 appendPoint(loc)
                 return
             }
-            if (loc.accuracy > 50f) return
+            if (loc.accuracy > 50f || loc.elapsedRealtimeNanos <= latestFixNanos) return
             if (isGps && loc.accuracy <= 20f) lastGpsFixNanos = loc.elapsedRealtimeNanos
             val point = GeoPoint(
                 latitude = loc.latitude,
                 longitude = loc.longitude,
                 elevation = if (loc.hasAltitude()) loc.altitude else null,
-                timestamp = if (loc.time > 0) loc.time else System.currentTimeMillis(),
+                timestamp = loc.observationTime(),
             )
             if (isGps || lastGpsFixNanos == 0L || (nowNanos - lastGpsFixNanos) > 10_000_000_000L) {
+                val previous = _currentLocation.value
+                val seconds = (loc.elapsedRealtimeNanos - latestFixNanos) / 1e9
+                if (previous != null && seconds in 0.0..10.0 &&
+                    GeoMath.haversineMeters(previous.latitude,previous.longitude,point.latitude,point.longitude) >
+                    95 * seconds + loc.accuracy + (_stats.value.accuracyMeters ?: 50f)) return
+                latestFixNanos = loc.elapsedRealtimeNanos
                 _currentLocation.value = point
-            }
-
-            if (isGps || _stats.value.accuracyMeters == null) {
-                val liveSpeed = loc.speed.takeIf { loc.hasSpeed() && it in 0f..90f }?.let { it * 3.6 }
-                    ?: _stats.value.currentSpeedKmh
-                val liveBearing = loc.bearing.takeIf { loc.hasBearing() && it.isFinite() }
-                    ?: _stats.value.liveBearingDegrees
+                val liveSpeed = loc.speed.takeIf { loc.hasSpeed() && it in 0f..90f }?.let { it * 3.6 } ?: 0.0
+                val liveBearing = loc.course()
                 _stats.value = _stats.value.copy(
                     accuracyMeters = loc.accuracy,
                     currentSpeedKmh = liveSpeed,
@@ -229,12 +240,14 @@ class TrackRecordingManager @Inject constructor(
             }
             if (anyRegistered) {
                 val best = bestLastKnownLocation()
-                if (best != null) {
+                if (best != null && best.elapsedRealtimeNanos > latestFixNanos && _status.value == RecordingStatus.IDLE) {
+                    latestFixNanos = best.elapsedRealtimeNanos
+                    _stats.value = _stats.value.copy(accuracyMeters = best.accuracy, liveBearingDegrees = best.course())
                     _currentLocation.value = GeoPoint(
                         latitude = best.latitude,
                         longitude = best.longitude,
                         elevation = if (best.hasAltitude()) best.altitude else null,
-                        timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
+                        timestamp = best.observationTime(),
                     )
                 }
             }
@@ -271,10 +284,14 @@ class TrackRecordingManager @Inject constructor(
                     latitude = best.latitude,
                     longitude = best.longitude,
                     elevation = if (best.hasAltitude()) best.altitude else null,
-                    timestamp = if (best.time > 0) best.time else System.currentTimeMillis(),
+                    timestamp = best.observationTime(),
                 )
-                _currentLocation.value = pt
-                return pt
+                if (best.elapsedRealtimeNanos > latestFixNanos && _status.value == RecordingStatus.IDLE) {
+                    latestFixNanos = best.elapsedRealtimeNanos
+                    _currentLocation.value = pt
+                    _stats.value = _stats.value.copy(accuracyMeters = best.accuracy, liveBearingDegrees = best.course())
+                }
+                return _currentLocation.value ?: pt
             }
         } catch (_: SecurityException) {}
         return _currentLocation.value
@@ -507,7 +524,6 @@ class TrackRecordingManager @Inject constructor(
 
     private fun appendPoint(loc: Location) {
         val accuracy = if (loc.hasAccuracy()) loc.accuracy else Float.MAX_VALUE
-        _stats.value = _stats.value.copy(accuracyMeters = if (loc.hasAccuracy()) accuracy else null)
         // Reject coarse fixes while recording so route lines don't jump sideways
         if (accuracy > 25f) return
         val speed = loc.speed.takeIf {
@@ -518,6 +534,15 @@ class TrackRecordingManager @Inject constructor(
         // Good stationary observations should continue to suppress network drift.
         if (loc.provider == LocationManager.GPS_PROVIDER && accuracy <= 20f &&
             fixFilter.lastObservation == loc.elapsedRealtimeNanos) lastGpsFixNanos = loc.elapsedRealtimeNanos
+        if (fixFilter.lastObservation == loc.elapsedRealtimeNanos) {
+            latestFixNanos = loc.elapsedRealtimeNanos
+            // Fresh stationary measurements update the display only, never the track or distance.
+            if (!retain) {
+                _currentLocation.value = GeoPoint(loc.latitude,loc.longitude,timestamp = loc.observationTime())
+                _stats.value = _stats.value.copy(accuracyMeters = accuracy,
+                    currentSpeedKmh = speed?.times(3.6) ?: 0.0, liveBearingDegrees = loc.course())
+            }
+        }
         if (!retain) return
         if (fixFilter.startsSegment) {
             pendingSegment = true
@@ -577,7 +602,7 @@ class TrackRecordingManager @Inject constructor(
             maxSpeedKmh = currentSpeedKmh
         }
         val avgSpeedKmh = if (durationSec > 2.0 && totalDistanceMeters > 0.0) (totalDistanceMeters / durationSec) * 3.6 else 0.0
-        val liveBearing = loc.bearing.takeIf { loc.hasBearing() && it.isFinite() } ?: _stats.value.liveBearingDegrees
+        val liveBearing = loc.course()
 
         _stats.value = RecordingStats(
             durationMillis = currentDuration,

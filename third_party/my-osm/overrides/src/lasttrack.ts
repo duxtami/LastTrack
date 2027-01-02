@@ -2,6 +2,7 @@ import { goBack } from './hooks/useBackClose';
 import { applyLastTrackTheme } from './hooks/useTheme';
 
 interface HostAppearance {
+  destination?: { lat: number; lon: number; name: string };
   accent: string;
   onAccent: string;
   surface: string;

@@ -66,7 +66,7 @@ data class MapPoi(
 
 object PlaceSearchManager {
 
-    private const val USER_AGENT = "LastTrack/1.0 (Android; LasTrack.duxtami.app)"
+    private const val USER_AGENT = "LastTrack/0.5.0 (https://github.com/duxtami/LastTrack)"
 
     private val overpassEndpoints = listOf(
         "https://overpass-api.de/api/interpreter",
@@ -269,6 +269,23 @@ object PlaceSearchManager {
         emptyList()
     }
 
+    suspend fun roadInfo(lat: Double, lon: Double): List<MapPoi> = withContext(Dispatchers.IO) {
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@withContext emptyList()
+        val area = "(around:900,$lat,$lon)"
+        val q = """[out:json][timeout:7];(
+            node$area[highway~"^(traffic_signals|bus_stop)$"];
+            nwr$area[amenity~"^(parking|bus_station|ferry_terminal)$"];
+            nwr$area[railway~"^(station|halt|subway_entrance)$"];
+            nwr$area[amenity=police][name~"Traffic (Guard|Police)",i];
+            way$area[highway][oneway~"^(yes|-1)$"];
+            way$area[highway][access~"^(no|private)$"];
+            way$area[highway][motorcycle=no];
+            way$area[highway=construction];
+        );out center 100;"""
+        queryOverpass(overpassEndpoints.first(),q).orEmpty()
+            .sortedBy { LasTrack.duxtami.app.core.parser.GeoMath.haversineMeters(lat,lon,it.latitude,it.longitude) }
+    }
+
     private fun queryOverpass(endpoint: String, overpassQl: String): List<MapPoi>? {
         return try {
             val conn = (URI(endpoint).toURL().openConnection() as HttpURLConnection).apply {
@@ -297,7 +314,18 @@ object PlaceSearchManager {
             for (i in 0 until elements.length()) {
                 val el = elements.getJSONObject(i)
                 val tags = el.optJSONObject("tags") ?: continue
-                val name = tags.optString("name:en").ifBlank { tags.optString("name") }.trim()
+                val restriction = when {
+                    tags.optString("highway") == "construction" -> "Construction"
+                    tags.optString("motorcycle") == "no" -> "No motorcycles"
+                    tags.optString("access") in setOf("private","no") -> "Restricted access"
+                    tags.optString("oneway") in setOf("yes","-1") -> "One-way road"
+                    tags.optString("highway") == "traffic_signals" -> "Traffic signal"
+                    tags.optString("highway") == "bus_stop" -> "Bus stop"
+                    tags.optString("amenity") == "parking" -> "Parking"
+                    tags.optString("amenity") == "police" -> "Public traffic office"
+                    else -> ""
+                }
+                val name = tags.optString("name:en").ifBlank { tags.optString("name") }.trim().ifBlank { restriction }
                 if (name.isBlank()) continue
 
                 val center = el.optJSONObject("center")
@@ -321,7 +349,7 @@ object PlaceSearchManager {
                     MapPoi(
                         id = el.optLong("id", i.toLong()),
                         name = name,
-                        categoryLabel = catLabel,
+                        categoryLabel = restriction.ifBlank { catLabel },
                         group = group,
                         suggestedCategory = suggestedCat,
                         latitude = lat,

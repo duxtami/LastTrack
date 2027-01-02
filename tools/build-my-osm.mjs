@@ -32,6 +32,26 @@ function transformSource(relativePath, transform) {
 transformSource('src/main.tsx', (source) => source.replace(
   "import './index.css'", "import './index.css'\nimport './lasttrack.css'\nimport './lasttrack'",
 ));
+transformSource('src/App.tsx', (source) => source.replace(
+  '  function handleSelectFromSearchOrMap(place: Place) {',
+  `
+  const openedPin = useRef(false);
+  useEffect(() => {
+    const select = () => {
+      const pin = window.LastTrackAppearance?.destination;
+      if (!pin || openedPin.current || !Number.isFinite(pin.lat) || !Number.isFinite(pin.lon)) return;
+      openedPin.current = true;
+      handleSelectFromSearchOrMap({ ...pin, id: "pin/" + pin.lon + "," + pin.lat, group: null });
+    };
+    select();
+    window.addEventListener("lasttrack:appearance", select);
+    return () => window.removeEventListener("lasttrack:appearance", select);
+  }, []);
+  function handleSelectFromSearchOrMap(place: Place) {`,
+));
+transformSource('src/services/native.ts', (source) => source.replace(
+  /return .MY-OSM\/.*?;/, 'return "LastTrack/0.5.0 (+https://github.com/duxtami/LastTrack)";',
+));
 transformSource('src/config.ts', (source) => source.replace(
   'DEFAULT_CENTER: { lon: 10, lat: 30 }', 'DEFAULT_CENTER: { lon: 78.9629, lat: 20.5937 }',
 ).replace('DEFAULT_ZOOM: 1,', 'DEFAULT_ZOOM: 5,'));

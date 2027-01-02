@@ -58,7 +58,7 @@ data class MapsUiState(
     val autoFitPendingRouteId: String? = null,
     val pendingMapTarget: PendingMapTarget? = null,
     val isNavigating: Boolean = false,
-    val travelMode: RouteTravelMode = RouteTravelMode.BIKE,
+    val travelMode: RouteTravelMode = RouteTravelMode.DRIVE,
     val directionsPlan: RouteDirectionsPlan? = null,
     val navigationProgress: RouteNavigationProgress? = null,
     val isLoadingApproach: Boolean = false,
@@ -91,12 +91,13 @@ class MapsViewModel @Inject constructor(
     private val nearbyPoisState = MutableStateFlow<List<MapPoi>>(emptyList())
     private val isLoadingPoisState = MutableStateFlow(false)
     private val geometryRevision = MutableStateFlow(0)
-    private val travelModeState = MutableStateFlow(RouteTravelMode.BIKE)
+    private val travelModeState = MutableStateFlow(RouteTravelMode.DRIVE)
     private val approachPathState = MutableStateFlow<Pair<String, List<GeoPoint>>?>(null)
     private val isLoadingApproachState = MutableStateFlow(false)
     private val approachOriginState = MutableStateFlow<GeoPoint?>(null)
     private var poiFetchJob: Job? = null
     private var cameraPersistJob: Job? = null
+    private var onlineApproach = false
     private var approachFetchJob: Job? = null
     private var lastGeometry: RouteGeometry? = null
 
@@ -165,7 +166,7 @@ class MapsViewModel @Inject constructor(
         val path = approachPair?.takeIf { it.first == activeId }?.second.orEmpty()
         RouteDirectionsEngine.buildPlan(
             geometry = geom,
-            userOrigin = origin,
+            userOrigin = origin.takeIf { path.size >= 2 },
             approachPath = path,
         )
     }.flowOn(Dispatchers.Default)
@@ -360,13 +361,14 @@ class MapsViewModel @Inject constructor(
         if (routeId.isNullOrBlank()) return
         val changed = sessionState.activeRouteId.value != routeId
         if (changed) {
+            onlineApproach = false
             approachPathState.value = null
             approachOriginState.value = recordingManager.currentLocation.value
         }
         sessionState.openRoute(routeId, requestAutoFit = changed)
         if (startNavigation) {
             sessionState.startNavigation(routeId)
-            refreshApproachFromLiveLocation()
+            if (onlineApproach) refreshApproachFromLiveLocation()
         }
         viewModelScope.launch {
             preferences.update { if (it.activeRouteId == routeId) it else it.copy(activeRouteId = routeId) }
@@ -385,24 +387,28 @@ class MapsViewModel @Inject constructor(
         if (travelModeState.value == mode) return
         travelModeState.value = mode
         if (sessionState.activeRouteId.value != null) {
-            refreshApproachFromLiveLocation()
+            if (onlineApproach) refreshApproachFromLiveLocation()
         }
     }
 
     /**
      * Computes road-following approach directions from the user's ACTUAL LIVE GPS location
-     * to the start of the active route (with immediate straight-line fallback while fetching or offline).
+     * to the start of the active route (only after opting into online approach directions).
      */
     fun refreshApproachFromLiveLocation(explicitOrigin: GeoPoint? = null) {
         val routeId = sessionState.activeRouteId.value ?: return
-        val origin = explicitOrigin ?: recordingManager.currentLocation.value
+        val origin = (explicitOrigin ?: recordingManager.currentLocation.value)?.takeIf {
+            System.currentTimeMillis() - (it.timestamp ?: 0) in 0..15000L
+        }
         if (origin == null) {
             approachOriginState.value = null
             approachPathState.value = null
             isLoadingApproachState.value = false
             return
         }
+        onlineApproach = true
         approachOriginState.value = origin
+        approachPathState.value = null
         approachFetchJob?.cancel()
         approachFetchJob = viewModelScope.launch {
             val geom = lastGeometry ?: runCatching { repository.getRoutePoints(routeId) }.getOrNull() ?: return@launch
@@ -470,7 +476,7 @@ class MapsViewModel @Inject constructor(
         lastSnapIndex = null
         lastWasOffRoute = false
         sessionState.startNavigation(routeId)
-        refreshApproachFromLiveLocation()
+        if (onlineApproach && approachPathState.value == null && !isLoadingApproachState.value) refreshApproachFromLiveLocation()
     }
 
     fun stopRouteNavigation() {
@@ -490,7 +496,7 @@ class MapsViewModel @Inject constructor(
             runCatching { repository.reverseRoute(routeId) }
             geometryRevision.value += 1
             delay(120L)
-            refreshApproachFromLiveLocation()
+            if (onlineApproach) refreshApproachFromLiveLocation()
         }
     }
 

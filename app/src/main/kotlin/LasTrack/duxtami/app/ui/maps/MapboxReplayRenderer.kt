@@ -96,7 +96,10 @@ internal class MapboxReplayRenderer(private val view: MapView, context: Context)
         displayedVehicle = null
     }
 
+    var onManualCamera: (() -> Unit)? = null
+
     fun onCameraInteraction() {
+        if (!isActive) onManualCamera?.invoke()
         if (isActive) {
             cameraSuspended = true
             view.camera.cancelAllAnimators()

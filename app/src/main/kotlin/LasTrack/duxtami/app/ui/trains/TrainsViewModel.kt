@@ -42,7 +42,10 @@ internal data class TrainsUiState(
 )
 
 @HiltViewModel
-internal class TrainsViewModel @Inject constructor(private val preferences: PreferencesRepository) : ViewModel() {
+internal class TrainsViewModel @Inject constructor(
+    private val preferences: PreferencesRepository,
+    val gps: LasTrack.duxtami.app.ui.maps.TrackRecordingManager,
+) : ViewModel() {
     var state by mutableStateOf(TrainsUiState())
         private set
 

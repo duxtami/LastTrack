@@ -33,3 +33,20 @@ package metadata and exact versions in the imported npm lockfile.
 
 The remaining LastTrack dependencies and data sources are listed in the app
 About screen and `README.md`.
+
+## LastWave floating tabs
+
+The GPLv3 LastWave-Native revision 287d1996e281a7e0741f5c7848722fd401aaaa37
+supplies LiquidBottomTabs, DampedDragAnimation, InteractiveHighlight and
+ChromeCollapse. The LastTrack adaptation uses local icon, theme, gesture
+and Kyant backdrop packages, compact mode and no music-player collapse.
+See third_party/lastwave-icons/ for the licence and the included source archive.
+
+## Calcutta Transport
+
+app/src/main/assets/transit/kolkata.zip is the unmodified GTFS archive from
+https://github.com/arkodeepg/calcutta-transport/tree/4f025eb221eb7d6e73726ea962a996df71454a25/gtfs
+© Calcutta Transport and OpenStreetMap contributors, ODbL 1.0.
+The archive contains LICENSE-DATA.txt, ATTRIBUTION.txt and attributions.txt.
+The schedule is a community snapshot with estimated bus frequencies and
+incomplete stop coverage. It is independent of the Transitous service.

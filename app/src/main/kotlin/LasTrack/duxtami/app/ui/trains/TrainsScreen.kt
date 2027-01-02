@@ -223,6 +223,7 @@ fun TrainsScreen(
                         val journey = state.journey
                         item {
                             TrainJourneyCard(journey, openMap)
+                            Onboard(journey, model.gps, onShowOnMap)
                             Spacer(Modifier.height(14.dp))
                             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Scheduled stops", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })

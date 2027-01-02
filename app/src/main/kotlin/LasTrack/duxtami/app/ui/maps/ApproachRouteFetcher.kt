@@ -13,11 +13,13 @@ import java.util.Locale
 
 /**
  * Fetches a real road-following approach path from the user's live GPS location
- * to the start of a saved/imported route via public OSRM, with graceful straight-line fallback.
+ * to the start of a saved/imported route via profile-specific OSRM servers. No invented road links on failure.
  */
 object ApproachRouteFetcher {
-    private const val USER_AGENT = "LastTrack/1.0 (Android; LasTrack.duxtami.app)"
+    private const val USER_AGENT = "LastTrack/0.5.0 (https://github.com/duxtami/LastTrack)"
 
+    private val singleRequest = kotlinx.coroutines.sync.Mutex()
+    private var nextRequest = 0L
     suspend fun fetchApproachPath(
         origin: GeoPoint,
         routeStart: GeoPoint,
@@ -30,16 +32,31 @@ object ApproachRouteFetcher {
         if (straightDist <= RouteDirectionsEngine.MIN_APPROACH_DISTANCE_METERS) {
             return@withContext emptyList()
         }
-        val profile = mode.osrmProfile
+        val profile = when (mode) {
+            RouteTravelMode.WALK -> "foot"
+            RouteTravelMode.CYCLE -> "bike"
+            RouteTravelMode.DRIVE -> "car"
+            RouteTravelMode.BIKE -> return@withContext emptyList()
+        }
+        val path = when (mode) {
+            RouteTravelMode.WALK -> "walking"
+            RouteTravelMode.CYCLE -> "cycling"
+            else -> "driving"
+        }
         val url = String.format(
             Locale.US,
-            "https://router.project-osrm.org/route/v1/%s/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
-            profile,
+            "https://routing.openstreetmap.de/routed-%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            profile, path,
             origin.longitude,
             origin.latitude,
             routeStart.longitude,
             routeStart.latitude,
         )
+        singleRequest.lock()
+        try {
+            kotlinx.coroutines.delay((nextRequest - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            nextRequest = android.os.SystemClock.elapsedRealtime() + 1100L
+        } finally { singleRequest.unlock() }
         val roadPoints = runCatching {
             val conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4500
@@ -73,8 +90,7 @@ object ApproachRouteFetcher {
         if (roadPoints.size >= 2) {
             roadPoints
         } else {
-            // Offline / unreachable fallback: direct line from live location -> route start
-            listOf(origin, routeStart)
+            emptyList()
         }
     }
 }

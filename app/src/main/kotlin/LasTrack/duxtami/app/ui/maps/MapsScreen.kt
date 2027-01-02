@@ -279,7 +279,9 @@ data class SelectedMapPlace(
 )
 
 @Composable
-fun MapsScreen(
+internal fun MapsScreen(
+    onExplore: (StopPin?) -> Unit,
+    onTrains: () -> Unit,
     targetLat: Double? = null,
     targetLon: Double? = null,
     targetTitle: String? = null,
@@ -302,6 +304,10 @@ fun MapsScreen(
     val mapTrains = rememberMainMapTrains(trainsEnabled)
     var trainViewport by remember(state.selected) { mutableStateOf<BoundingBox?>(null) }
 
+    var liveCamera by rememberSaveable { mutableStateOf(LiveCamera.FREE) }
+    var tool by rememberSaveable { mutableStateOf<MapTool?>(null) }
+    var tripTarget by remember { mutableStateOf<StopPin?>(null) }
+    val recent = remember { androidx.compose.runtime.mutableStateListOf<StopPin>() }
     var showProviders by remember { mutableStateOf(false) }
     var showNavStepsSheet by remember { mutableStateOf(false) }
     var showDirectionsPage by remember { mutableStateOf(false) }
@@ -566,6 +572,23 @@ fun MapsScreen(
         }
     }
 
+    LaunchedEffect(state.isNavigating, replay.isActive, state.selected) {
+        liveCamera = when {
+            replay.isActive || !state.isNavigating -> LiveCamera.FREE
+            state.selected == MapProviderId.MAPBOX -> LiveCamera.FOLLOW
+            else -> LiveCamera.NORTH
+        }
+    }
+    LaunchedEffect(liveCamera, activeMapView, state.currentLocation) {
+        if (liveCamera == LiveCamera.NORTH && !replay.isActive) {
+            state.currentLocation?.let { fix ->
+                if (System.currentTimeMillis() - (fix.timestamp ?: 0) in 0..10000L) {
+                    activeMapView?.mapOrientation = 0f
+                    activeMapView?.controller?.animateTo(OsmGeoPoint(fix.latitude,fix.longitude))
+                }
+            }
+        }
+    }
     fun handlePlacesPillClick() {
         activeMapbox?.let { map ->
             if (!state.preferences.showMapPlaces) viewModel.setShowMapPlaces(true)
@@ -707,6 +730,12 @@ fun MapsScreen(
                             recordedPoints = state.recordedPoints,
                             recordedSegmentStarts = state.recordedSegmentStarts,
                             currentLocation = state.currentLocation,
+                            liveCamera = liveCamera,
+                            liveBearing = state.recordingStats.liveBearingDegrees?.toDouble(),
+                            onManualCamera = { liveCamera = LiveCamera.FREE },
+                            travelled = state.navigationProgress?.takeUnless { it.isOffRoute }?.let {
+                                (it.closestPointIndex - (state.directionsPlan?.approachPoints?.size?.minus(1) ?: 0).coerceAtLeast(0)).coerceAtLeast(0)
+                            } ?: 0,
                             parkedBike = state.parkedBike,
                             nearbyPois = state.nearbyPois,
                             savedPlaces = state.savedPlaces,
@@ -1013,6 +1042,17 @@ fun MapsScreen(
                     }
                 }
 
+                if (!replay.isActive) {
+                    JourneyStrip(state, activeMapbox != null,
+                        onTrip = { tool = MapTool.TRIPS },
+                        onNearby = { tool = MapTool.ROADS },
+                        onExplore = { onExplore(null) },
+                        onTrains = onTrains,
+                        camera = liveCamera, select = {
+                            if (it != LiveCamera.FREE && (activeMapbox == null || state.currentLocation == null)) animateToCurrentLocation()
+                            liveCamera = it
+                        })
+                }
                 if (trainsEnabled) MainMapTrainStatus(
                     state = mapTrains,
                     onShowTrains = {
@@ -1053,12 +1093,6 @@ fun MapsScreen(
                             route = route,
                             routeColorArgb = state.preferences.routeLineColor,
                             onOpenDirections = {
-                                val fallback = locationOverlayRef?.myLocation?.let {
-                                    GeoPoint(it.latitude, it.longitude)
-                                }
-                                viewModel.refreshApproachFromLiveLocation(
-                                    explicitOrigin = state.currentLocation ?: fallback,
-                                )
                                 showDirectionsPage = true
                             },
                             onCloseRoute = {
@@ -1359,6 +1393,17 @@ fun MapsScreen(
                             .padding(bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                            TextButton({
+                                tripTarget = StopPin(place.title,place.latitude,place.longitude)
+                                selectedPlace = null
+                                tool = MapTool.TRIPS
+                            }) { Text("Transit options") }
+                            TextButton({
+                                selectedPlace = null
+                                onExplore(StopPin(place.title,place.latitude,place.longitude))
+                            }) { Text("Directions") }
+                        }
                         // Title + badges + close
                         Row(
                             modifier = Modifier
@@ -1986,16 +2031,8 @@ fun MapsScreen(
                     travelMode = state.travelMode,
                     onShowSteps = { showNavStepsSheet = true },
                     onRecenter = {
-                        val loc = state.navigationProgress?.let { it.snappedLatitude to it.snappedLongitude }
-                            ?: state.currentLocation?.let { it.latitude to it.longitude }
-                            ?: navFooterPlan.points.firstOrNull()?.let { it.latitude to it.longitude }
-                        if (loc != null) {
-                            activeMapView?.controller?.let { ctrl ->
-                                ctrl.animateTo(OsmGeoPoint(loc.first, loc.second))
-                                ctrl.setZoom(17.0)
-                            }
-                            activeMapbox?.move(loc.first, loc.second, 17.0)
-                        }
+                        animateToCurrentLocation()
+                        liveCamera = if (activeMapbox == null) LiveCamera.NORTH else LiveCamera.FOLLOW
                     },
                     onStopNavigation = viewModel::stopRouteNavigation,
                     modifier = Modifier
@@ -2404,6 +2441,21 @@ fun MapsScreen(
         )
     }
 
+    tool?.let { page ->
+        MapTools(page,state,tripTarget,MapboxRequests.validToken(mapboxToken),close = { tool = null },
+            focus = { pin ->
+                tool = null
+                activeMapbox?.move(pin.lat,pin.lon)
+                activeMapView?.controller?.animateTo(OsmGeoPoint(pin.lat,pin.lon))
+                selectedPlace = SelectedMapPlace(pin.lat,pin.lon,pin.name,"")
+            },
+            openArea = { area ->
+                tool = null
+                viewModel.selectBasemap(area.style)
+                activeMapbox?.move(area.lat,area.lon,area.zoom.toDouble() - 1.0)
+            },
+            explore = { tool = null; onExplore(it) }, trains = { tool = null; onTrains() })
+    }
     // --- Expressive Search Places Bottom Sheet (with Quick Categories & Coordinate Jump) ---
     if (showSearchDialog) {
         var queryInput by remember { mutableStateOf("") }
@@ -2460,7 +2512,25 @@ fun MapsScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Search Places", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Where to?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ showSearchDialog = false; tool = MapTool.TRIPS }) { Text("Plan a trip") }
+                    TextButton({ showSearchDialog = false; tool = MapTool.ROADS }) { Text("Stops & roads") }
+                    TextButton({ showSearchDialog = false; onTrains() }) { Text("Trains") }
+                    TextButton({ showSearchDialog = false; onExplore(null) }) { Text("Explore layers") }
+                }
+                if (queryInput.isEmpty() && (recent.isNotEmpty() || state.savedPlaces.isNotEmpty())) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (recent + state.savedPlaces.take(16).map { StopPin(it.name,it.latitude,it.longitude) }).distinct().forEach { pin ->
+                            TextButton({
+                                showSearchDialog = false
+                                selectedPlace = SelectedMapPlace(pin.lat,pin.lon,pin.name,"")
+                                activeMapbox?.move(pin.lat,pin.lon)
+                                activeMapView?.controller?.animateTo(OsmGeoPoint(pin.lat,pin.lon))
+                            }) { Text((if (pin in recent) "Recent · " else "Saved · ") + pin.name) }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = queryInput,
                     onValueChange = ::runSearch,
@@ -2523,6 +2593,10 @@ fun MapsScreen(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     showSearchDialog = false
+                                    val pin = StopPin(result.title,result.latitude,result.longitude)
+                                    recent.remove(pin)
+                                    recent.add(0,pin)
+                                    if (recent.size > 8) recent.removeAt(8)
                                     selectedPlace = SelectedMapPlace(
                                         latitude = result.latitude,
                                         longitude = result.longitude,
@@ -2590,6 +2664,11 @@ fun MapsScreen(
                     .padding(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({ showProviders = false; tool = MapTool.DOWNLOADS }) { Text("Offline maps") }
+                    TextButton({ showProviders = false; onExplore(null) }) { Text("Explore layers") }
+                    TextButton({ showProviders = false; tool = MapTool.ROADS }) { Text("Road information") }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3049,6 +3128,17 @@ fun MapsScreen(
         )
     }
 
+    var confirmApproach by remember { mutableStateOf(false) }
+    if (confirmApproach) {
+        androidx.compose.material3.AlertDialog(onDismissRequest = { confirmApproach = false },
+            title = { Text("Connect to the start?") },
+            text = { Text("Send your current location and route start to routing.openstreetmap.de for a walking, cycling or car connection. Changes of mode update this connection. The saved path stays unchanged.") },
+            confirmButton = { TextButton({
+                confirmApproach = false
+                viewModel.refreshApproachFromLiveLocation()
+            }) { Text("Get directions") } },
+            dismissButton = { TextButton({ confirmApproach = false }) { Text("Stay offline") } })
+    }
     val directionsRoute = state.route
     if (showDirectionsPage && directionsRoute != null) {
         GoogleMapsDirectionsPage(
@@ -3063,13 +3153,8 @@ fun MapsScreen(
                 viewModel.flipActiveRoute()
                 Toast.makeText(context, "Route flipped (A ↔ B)", Toast.LENGTH_SHORT).show()
             },
-            onRefreshLocation = {
-                val fallback = locationOverlayRef?.myLocation?.let { GeoPoint(it.latitude, it.longitude) }
-                viewModel.refreshApproachFromLiveLocation(explicitOrigin = state.currentLocation ?: fallback)
-            },
+            onRefreshLocation = { confirmApproach = true },
             onStartNavigation = {
-                val fallback = locationOverlayRef?.myLocation?.let { GeoPoint(it.latitude, it.longitude) }
-                viewModel.refreshApproachFromLiveLocation(explicitOrigin = state.currentLocation ?: fallback)
                 showDirectionsPage = false
                 viewModel.startRouteNavigation()
             },
@@ -4074,7 +4159,7 @@ private fun createNavigationArrowBitmap(context: Context): Bitmap {
     return bitmap
 }
 
-private fun createPersonDotBitmap(context: Context): Bitmap {
+internal fun createPersonDotBitmap(context: Context): Bitmap {
     val density = context.resources.displayMetrics.density
     val size = (28 * density).toInt().coerceAtLeast(28)
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

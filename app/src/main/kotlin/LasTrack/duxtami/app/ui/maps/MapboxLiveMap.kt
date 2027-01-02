@@ -20,6 +20,7 @@ import LasTrack.duxtami.app.core.model.SavedPlace
 import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.Bitmap
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
@@ -171,6 +172,14 @@ class MapboxController(private val view: MapView) {
 private class MapboxLayers(private val view: MapView) {
     val pinnedRoutes = view.annotations.createPolylineAnnotationManager()
     val routes = view.annotations.createPolylineAnnotationManager()
+    val completed = view.annotations.createPolylineAnnotationManager()
+    val puck = view.annotations.createPointAnnotationManager().apply {
+        iconAllowOverlap = true
+        iconIgnorePlacement = true
+        iconRotationAlignment = IconRotationAlignment.MAP
+    }
+    var position: com.mapbox.maps.plugin.annotation.generated.PointAnnotation? = null
+    var hasHeading = false
     val arrows = view.annotations.createPointAnnotationManager()
     val recording = view.annotations.createPolylineAnnotationManager()
     val places = view.annotations.createPointAnnotationManager()
@@ -190,7 +199,7 @@ private class MapboxLayers(private val view: MapView) {
 
     fun dispose() {
         actions.clear()
-        listOf(pinnedRoutes, routes, arrows, recording, places, markers, locations).forEach { manager ->
+        listOf(pinnedRoutes, routes, completed, puck, arrows, recording, places, markers, locations).forEach { manager ->
             view.annotations.removeAnnotationManager(manager)
         }
     }
@@ -225,10 +234,15 @@ fun MapboxLiveMap(
     replayCameraMode: ReplayCameraMode = ReplayCameraMode.FOLLOW,
     replayVehicle: ReplayVehicle = ReplayVehicle.ARROW,
     onFallbackProvider: (() -> Unit)? = null,
+    liveCamera: LiveCamera = LiveCamera.FREE,
+    liveBearing: Double? = null,
+    onManualCamera: () -> Unit = {},
+    travelled: Int = 0,
     mapOverlay: @Composable (MapView) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val manualCallback by rememberUpdatedState(onManualCamera)
     val viewportCallback by rememberUpdatedState(onViewportChanged)
     val cameraCallback by rememberUpdatedState(onCameraChanged)
     val autoFitConsumedCallback by rememberUpdatedState(onAutoFitConsumed)
@@ -237,7 +251,7 @@ fun MapboxLiveMap(
     val savedCallback by rememberUpdatedState(onSavedPlaceClicked)
     val createdCallback by rememberUpdatedState(onCreated)
     val token = preferences.mapboxAccessToken.ifBlank { context.getString(R.string.mapbox_access_token) }.trim()
-    val effectiveMap3d = preferences.map3d || replaySample != null && replayCameraMode != ReplayCameraMode.TOP
+    val effectiveMap3d = (preferences.map3d && liveCamera != LiveCamera.NORTH) || replaySample != null && replayCameraMode != ReplayCameraMode.TOP
     val currentMap3d by rememberUpdatedState(effectiveMap3d)
 
     val startBmp = remember(context, preferences.startMarkerStyle) {
@@ -257,8 +271,9 @@ fun MapboxLiveMap(
 
     var useTextureView by remember(token) { mutableStateOf(true) }
     var retryCount by remember(token) { mutableStateOf(0) }
-    val mapView = remember(token, useTextureView, retryCount) {
+    val mapView = remember(token, useTextureView) {
         MapboxOptions.accessToken = token
+        OfflineAreas.attach()
         MapView(context, MapInitOptions(
             context,
             plugins = MapInitOptions.defaultPluginList.filterNot { it.id == Plugin.MAPBOX_LIFECYCLE_PLUGIN_ID },
@@ -289,6 +304,10 @@ fun MapboxLiveMap(
     val controller = remember(mapView) { MapboxController(mapView) }
     val replayRenderer = remember(mapView) { MapboxReplayRenderer(mapView, context) }
     var layers by remember(mapView) { mutableStateOf<MapboxLayers?>(null) }
+    var lastGood by remember(mapView) { mutableStateOf<Bitmap?>(null) }
+    var lastSnapshotAt by remember(mapView) { androidx.compose.runtime.mutableLongStateOf(-30000L) }
+    var dismissStill by remember(mapView) { mutableStateOf(false) }
+    var automaticAttempts by remember(mapView, basemapId) { mutableStateOf(0) }
     var styleRevision by remember(mapView) { mutableStateOf(0) }
     var loadingError by remember(mapView) { mutableStateOf<MapboxFailure?>(null) }
     var styleLoading by remember(mapView) { mutableStateOf(false) }
@@ -380,12 +399,20 @@ fun MapboxLiveMap(
             }
         }
         context.registerComponentCallbacks(memoryCallbacks)
+        replayRenderer.onManualCamera = { manualCallback() }
         replayRenderer.start()
         controller.onCameraInteraction = replayRenderer::onCameraInteraction
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         mapView.mapboxMap.addOnMapLongClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
         val idleSubscription = mapView.mapboxMap.subscribeMapIdle {
             if (mapDisposed || replayRenderer.isActive) return@subscribeMapIdle
+            val now = SystemClock.elapsedRealtime()
+            if (currentStyleLoaded && loadingError == null && now - lastSnapshotAt > 30000L && mapStarted) {
+                lastSnapshotAt = now
+                controller.snapshot { bitmap ->
+                    if (bitmap != null && !mapDisposed && loadingError == null) lastGood = bitmap
+                }
+            }
             runCatching {
                 val state = mapView.mapboxMap.cameraState
                 cameraCallback(state.center.latitude(), state.center.longitude(), state.zoom, state.bearing, state.pitch)
@@ -403,7 +430,7 @@ fun MapboxLiveMap(
                 errorType == "STYLE" ||
                 (errorType == "SOURCE" && !currentStyleLoaded)
             if (!isFatal) {
-                AppLogger.w("Mapbox", "Non-fatal resource warning ($errorType): ${event.message}")
+                AppLogger.w("Mapbox", "Non-fatal resource warning ($errorType)")
                 return@subscribeMapLoadingError
             }
             if (failure == MapboxFailure.LIMIT) {
@@ -411,7 +438,7 @@ fun MapboxLiveMap(
             }
             styleLoading = false
             if (loadingError == null || failure.ordinal > (loadingError?.ordinal ?: -1)) {
-                AppLogger.w("Mapbox", "Load failed: $failure ($errorType): ${event.message}")
+                AppLogger.w("Mapbox", "Load failed: $failure ($errorType)")
                 loadingError = failure
             }
         }
@@ -468,6 +495,7 @@ fun MapboxLiveMap(
             styleLoading = false
             return@LaunchedEffect
         }
+        dismissStill = false
         lastLoadedStyleKey = styleKey
         mapView.mapboxMap.setPrefetchZoomDelta(if (IndependentSatelliteSources.isMapboxSatellite(basemapId)) 0 else defaultPrefetch)
         loadingError = null
@@ -498,9 +526,20 @@ fun MapboxLiveMap(
         }
     }
 
+    // One delayed retry for failed style initialization only.
+    LaunchedEffect(mapStarted, loadingError, styleLoadGeneration) {
+        if (!mapStarted || currentStyleLoaded || loadingError != MapboxFailure.NETWORK || automaticAttempts >= 1)
+            return@LaunchedEffect
+        delay(6000L)
+        if (!mapDisposed && !currentStyleLoaded && loadingError == MapboxFailure.NETWORK) {
+            automaticAttempts++
+            retryCount++
+        }
+    }
+
     // Toggle 3D pitch & terrain smoothly without reloading style
     LaunchedEffect(mapView, effectiveMap3d, replaySample != null) {
-        if (replaySample == null) {
+        if (replaySample == null && liveCamera == LiveCamera.FREE) {
             mapView.mapboxMap.easeTo(
                 CameraOptions.Builder().pitch(if (preferences.map3d) 48.0 else 0.0).build(),
                 MapAnimationOptions.mapAnimationOptions { duration(400L) },
@@ -541,6 +580,66 @@ fun MapboxLiveMap(
                     )
                 }
             }
+        }
+    }
+
+    // A separate annotation follows measured fixes. Display interpolation never enters the recorder.
+    val directionArt = remember(context) { createReplayVehicleBitmap(ReplayVehicle.ARROW, context.resources.displayMetrics.density) }
+    val dotArt = remember(context) { createPersonDotBitmap(context) }
+    LaunchedEffect(layers, currentLocation, liveBearing, replaySample != null, mapStarted) {
+        val overlay = layers ?: return@LaunchedEffect
+        if (!mapStarted) return@LaunchedEffect
+        val fix = currentLocation
+        if (fix == null || replaySample != null) {
+            overlay.puck.deleteAll()
+            overlay.position = null
+            return@LaunchedEffect
+        }
+        val target = Point.fromLngLat(fix.longitude,fix.latitude)
+        val heading = liveBearing?.takeIf(Double::isFinite)
+        val old = overlay.position
+        if (old == null || overlay.hasHeading != (heading != null)) {
+            overlay.puck.deleteAll()
+            overlay.hasHeading = heading != null
+            overlay.position = overlay.puck.create(PointAnnotationOptions().withPoint(target)
+                .withIconImage(if (heading == null) dotArt else directionArt)
+                .withIconSize(1.0 / context.resources.displayMetrics.density)
+                .withIconRotate(heading ?: 0.0))
+        } else {
+            val from = old.point
+            val bearing = old.iconRotate ?: 0.0
+            val distance = LasTrack.duxtami.app.core.parser.GeoMath.haversineMeters(from.latitude(),from.longitude(),fix.latitude,fix.longitude)
+            val frames = if (distance in 0.5..100.0) 15 else 1
+            for (i in 1..frames) {
+                val f = i.toDouble() / frames
+                old.point = Point.fromLngLat(replayLongitudeTowards(from.longitude(),fix.longitude,f),
+                    from.latitude() + (fix.latitude - from.latitude()) * f)
+                old.iconRotate = replayBearingTowards(bearing,heading ?: 0.0,f)
+                overlay.puck.update(old)
+                if (frames > 1) delay(34)
+            }
+        }
+    }
+    LaunchedEffect(mapStarted, styleRevision, liveCamera, currentLocation, liveBearing, replaySample != null) {
+        val fix = currentLocation ?: return@LaunchedEffect
+        if (!mapStarted || styleRevision == 0 || replaySample != null || liveCamera == LiveCamera.FREE ||
+            System.currentTimeMillis() - (fix.timestamp ?: 0) !in 0L..10000L) return@LaunchedEffect
+        val bearing = if (liveCamera == LiveCamera.NORTH) 0.0 else liveBearing ?: controller.bearing
+        mapView.mapboxMap.easeTo(CameraOptions.Builder().center(Point.fromLngLat(fix.longitude,fix.latitude))
+            .pitch(liveCamera.pitch).zoom(liveCamera.zoom).bearing(bearing).build(),
+            MapAnimationOptions.mapAnimationOptions { duration(600L) })
+    }
+    LaunchedEffect(layers, geometry, travelled, preferences.routeLineWidth) {
+        val line = layers?.completed ?: return@LaunchedEffect
+        line.deleteAll()
+        var remaining = travelled + 1
+        if (remaining <= 1) return@LaunchedEffect
+        geometry?.segments?.forEach { segment ->
+            if (remaining < 2) return@forEach
+            val points = segment.points().take(remaining).map { Point.fromLngLat(it.longitude,it.latitude) }.toList()
+            if (points.size >= 2) line.create(PolylineAnnotationOptions().withPoints(points)
+                .withLineWidth(preferences.routeLineWidth.dp.toDouble()).withLineColor("#74879A"))
+            remaining -= segment.size
         }
     }
 
@@ -642,7 +741,7 @@ fun MapboxLiveMap(
     }
 
     LaunchedEffect(
-        layers, styleRevision, currentLocation, selectedPlace, parkedBike,
+        layers, styleRevision, selectedPlace, parkedBike,
         geometry, pinnedRoutes, recordedPoints,
         preferences.showStartEndMarkers, preferences.showWaypoints,
         startBmp, endBmp, parkingBmp, waypointBmp,
@@ -653,17 +752,6 @@ fun MapboxLiveMap(
         circleManager.deleteAll()
         markerManager.deleteAll()
         val density = context.resources.displayMetrics.density.toDouble()
-
-        currentLocation?.let {
-            circleManager.create(
-                CircleAnnotationOptions()
-                    .withPoint(Point.fromLngLat(it.longitude, it.latitude))
-                    .withCircleColor(Color.rgb(41, 121, 255))
-                    .withCircleRadius(7.0)
-                    .withCircleStrokeColor(Color.WHITE)
-                    .withCircleStrokeWidth(2.5),
-            )
-        }
 
         if (preferences.showStartEndMarkers) {
             (listOfNotNull(geometry) + pinnedRoutes).forEach { route ->
@@ -742,6 +830,11 @@ fun MapboxLiveMap(
 
     Box(modifier) {
         key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize()) }
+        if (!dismissStill && !currentStyleLoaded && loadingError != null && !replayRenderer.isActive) {
+            lastGood?.let {
+                androidx.compose.foundation.Image(it.asImageBitmap(), "Last successful view",Modifier.matchParentSize())
+            }
+        }
         if (styleLoading && loadingError == null) {
             Surface(
                 modifier = Modifier.align(Alignment.Center),
@@ -771,6 +864,9 @@ fun MapboxLiveMap(
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onErrorContainer,
                     )
+                    if (lastGood != null && !dismissStill && !currentStyleLoaded) {
+                        TextButton(onClick = { dismissStill = true }) { Text("Last saved view · dismiss still image") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (message != MapboxFailure.AUTH) {
                             TextButton(enabled = cooldown == 0L, onClick = {
