@@ -1,0 +1,201 @@
+/* -------------------------------------------------------------------------
+   Fiche lieu (bottom sheet)
+   ------------------------------------------------------------------------- */
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  background: var(--surface-solid);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.18);
+  padding: 10px 20px max(20px, env(safe-area-inset-bottom));
+  max-width: 480px;
+  margin: 0 auto;
+  /* Jamais plus haute que l'écran moins la colonne de boutons de droite (météo,
+     boussole, signets, catégories) : la fiche d'une grande gare débordait par le
+     haut, titre compris, sous ces boutons (mesuré : 1 030 px sur un écran de
+     914). C'est une colonne flexible : **seule la liste des passages rétrécit et
+     défile** (`.departures`). Quand toute la fiche défilait, son bord supérieur
+     et son titre sortaient du cadre ; et un défilement posé ici rognerait le
+     menu de partage, qui déborde au-dessus de la fiche.
+
+     La réserve compte **toute** la colonne : météo et boussole (96 px), puis
+     signets, catégories, calques et position (quatre boutons de 44 px, 12 px
+     d'écart), et la marge au-dessus de la fiche. À 240 px, elle datait de deux
+     boutons : sur la fiche de Gare de Lyon, les calques passaient à moitié et
+     la position entièrement sous la fiche (mesuré le 19 septembre 2026). */
+  max-height: calc(100% - max(16px, env(safe-area-inset-top)) - 332px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Zone de prise de la poignée : on glisse vers le bas pour fermer la fiche.
+   Plus large et plus haute que la barre dessinée, qui ne se vise pas au doigt ;
+   les marges latérales laissent libre le bouton de fermeture. `touch-action`
+   réserve le geste à la fiche, sans quoi la WebView le prendrait pour un
+   défilement. Les marges compensent le rembourrage de `.sheet` : la barre ne
+   bouge pas d'un pixel. */
+.sheet-grab {
+  margin: -10px 56px 0;
+  padding: 10px 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.sheet-grab:active {
+  cursor: grabbing;
+}
+
+.sheet-handle {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--hairline);
+  margin: 0 auto;
+}
+
+.sheet-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(120, 120, 128, 0.16);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Zone de toucher agrandie sans changer le dessin : voir « Zones de toucher »
+   dans app/CLAUDE.md. */
+.sheet-close::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.sheet-title {
+  font-size: 21px;
+  font-weight: 700;
+  margin: 0 0 2px;
+  padding-right: 40px;
+}
+
+.sheet-subtitle {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+/* Dans la colonne de la fiche, **deux blocs seulement** rétrécissent et
+   défilent sur eux-mêmes quand la place manque : la liste des passages et le
+   résumé Wikipédia. Tout le reste garde sa hauteur — sans cette règle, l'encart
+   des horaires s'écrasait à mi-hauteur sous un long résumé (constaté). */
+.sheet > * {
+  flex-shrink: 0;
+}
+
+.sheet > .departures {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+/* Le résumé cède la place **avant** les passages — sur une gare, le prochain
+   train compte plus que l'histoire du bâtiment —, sans descendre sous trois
+   lignes, où il défile. */
+.sheet > .wiki-card {
+  flex-shrink: 1000;
+  min-height: 96px;
+}
+
+/* Chiffres d'une ville ou d'un quartier (`PlaceWiki.tsx`) : une grille à deux
+   colonnes, libellé discret à gauche, valeur à droite. */
+.area-facts {
+  margin: 10px 0 4px;
+  display: grid;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.area-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.area-fact dt {
+  color: var(--text-secondary);
+}
+
+.area-fact dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* Le résumé Wikipédia : la photo, trois ou quatre lignes, le lien. Il défile
+   sur lui-même plutôt que de pousser la fiche hors de l'écran — même règle que
+   la liste des passages (`.departures`). */
+.wiki-card {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.wiki-photo {
+  display: block;
+  width: 100%;
+  max-height: 170px;
+  object-fit: cover;
+  border-radius: 12px;
+  margin-bottom: 10px;
+  background: var(--hairline);
+}
+
+.wiki-extract {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wiki-link {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.wiki-lang {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--hairline);
+  color: var(--text-secondary);
+}
+
+.wiki-credit {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}

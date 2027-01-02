@@ -147,7 +147,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import LasTrack.duxtami.app.ui.glass.LastWaveIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -1013,7 +1013,27 @@ fun MapsScreen(
                     }
                 }
 
-                if (trainsEnabled) MainMapTrainStatus(mapTrains)
+                if (trainsEnabled) MainMapTrainStatus(
+                    state = mapTrains,
+                    onShowTrains = {
+                        val originLat = state.currentLocation?.latitude ?: state.cameraState.latitude
+                        val originLon = state.currentLocation?.longitude ?: state.cameraState.longitude
+                        val nearestTrain = mapTrains.network?.trains?.minByOrNull { train ->
+                            GeoMath.haversineMeters(originLat, originLon, train.coordinates.latitude, train.coordinates.longitude)
+                        }
+                        nearestTrain?.let { train ->
+                            mapTrains.selected = train
+                            selectedPlace = null
+                            val latitude = train.coordinates.latitude
+                            val longitude = train.coordinates.longitude
+                            activeMapbox?.move(latitude, longitude, 12.0)
+                            activeMapView?.controller?.let { controller ->
+                                controller.animateTo(OsmGeoPoint(latitude, longitude))
+                                controller.setZoom(12.0)
+                            }
+                        }
+                    },
+                )
 
                 // Official Google Maps-style Turn-by-Turn Navigation Banner & Compact Route Pill
                 val activePlan = state.directionsPlan

@@ -25,21 +25,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
+import LasTrack.duxtami.app.ui.glass.LastWaveIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,7 +79,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.layerBackdrop
 import LasTrack.duxtami.app.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import LasTrack.duxtami.app.ui.glass.backdrop.drawPlainBackdrop
@@ -91,7 +92,7 @@ import kotlin.math.roundToInt
 
 private val NavBarRailHeight = 64.dp
 private val NavBarPadding = 4.dp
-private val NavBarMaxWidth = 340.dp
+private val NavBarMaxWidth = 360.dp
 private val LensShape = CircleShape
 private val LensAmbientShadow = Color.Black.copy(alpha = 0.10f)
 private val LensSpotShadow = Color.Black.copy(alpha = 0.18f)
@@ -120,14 +121,14 @@ fun rememberLastTrackGlassConfig(forceDarkBackdrop: Boolean? = null): GlassEffec
             blurRadius = 12f,
             lensHeight = 0.38f,
             lensAmount = 0.52f,
-            chromaticAberration = false,
+            chromaticAberration = true,
             depthEffect = true,
             surfaceTintColor = if (isDark) Color(0xFF1D2025) else Color(0xFFFDFDFD),
             surfaceOpacity = if (isDark) 0.42f else 0.58f,
             highlightColor = Color.White,
             highlightOpacity = if (isDark) 0.52f else 0.70f,
-            puckColor = if (isDark) Color.White else Color(0xFF141414),
-            puckOpacity = if (isDark) 0.20f else 0.12f,
+            puckColor = Color.White,
+            puckOpacity = if (isDark) 0.012f else 0.018f,
         )
     }
 }
@@ -151,7 +152,6 @@ fun LastTrackGlassNavBar(
 ) {
     if (items.isEmpty()) return
 
-    val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val useGlass = glassConfig.isEnabledFor(GlassComponent.NAV_BAR)
     val useOpticalGlass = useGlass && isGlassAllowed() && isRenderEffectSupported() &&
         glassConfig.style != GlassStyle.TRANSPARENT
@@ -190,14 +190,14 @@ fun LastTrackGlassNavBar(
             }
             settledPosition.animateTo(
                 targetValue = liquidNavigationVisualIndex(selectedIndex, count, isRtl),
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 640f),
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 680f),
             )
         }
     }
 
     LaunchedEffect(count, isRtl) {
         snapshotFlow { currentPosition() }.collectLatest {
-            trailingPosition.animateTo(it, spring(dampingRatio = 0.92f, stiffness = 500f))
+            trailingPosition.animateTo(it, spring(dampingRatio = 0.92f, stiffness = 540f))
         }
     }
 
@@ -207,9 +207,9 @@ fun LastTrackGlassNavBar(
         null -> MaterialTheme.colorScheme.onSurface
     }
     val inactiveInk = when (if (useGlass) forceDarkBackdrop else null) {
-        true -> Color(0xE6FFFFFF)
-        false -> Color(0xD9121417)
-        null -> MaterialTheme.colorScheme.onSurfaceVariant
+        true -> Color.White.copy(alpha = 0.58f)
+        false -> Color(0xFF121417).copy(alpha = 0.58f)
+        null -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
     }
     val railColor = when {
         !useGlass -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -239,7 +239,8 @@ fun LastTrackGlassNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, bottom = navBarBottomInset + 12.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         BoxWithConstraints(
@@ -362,6 +363,7 @@ fun LastTrackGlassNavBar(
                                     val dx = change.position.x - down.position.x
                                     val dy = change.position.y - down.position.y
                                     if (event.changes.count { it.pressed } > 1 ||
+                                        size.width.toFloat() != width || size.height.toFloat() != height ||
                                         change.isConsumed ||
                                         change.position.y < -28.dp.toPx() ||
                                         change.position.y > height + 28.dp.toPx()
@@ -408,8 +410,8 @@ fun LastTrackGlassNavBar(
                     .graphicsLayer {
                         val amount = liftState.value.coerceIn(0f, 1f)
                         val flow = ((currentPosition() - trailingPosition.value) * 2f).coerceIn(-1f, 1f)
-                        scaleX = 1f + amount * (pressedScale - 1f + 0.025f * abs(flow))
-                        scaleY = 1f + amount * (pressedScale - 1f - 0.012f * abs(flow))
+                        scaleX = 1f + amount * (pressedScale - 1f + 0.012f * abs(flow))
+                        scaleY = scaleX
                         translationY = (-1.5.dp.toPx() + touchY * 4.dp.toPx()) * amount
                         shape = LensShape
                         clip = false
@@ -521,8 +523,9 @@ private fun GlassNavGlyphRow(
                     Icon(
                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                         contentDescription = null,
+                        tabSelected = isSelected,
                         tint = tint,
-                        modifier = Modifier.size(22.dp).graphicsLayer {
+                        modifier = Modifier.size(23.dp).graphicsLayer {
                             scaleX = iconScale
                             scaleY = iconScale
                         },
@@ -532,9 +535,7 @@ private fun GlassNavGlyphRow(
                         text = item.label,
                         color = tint,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

@@ -27,3 +27,4 @@ rootProject.name = "LastTrack"
 include(":app")
 include(":core:model", ":core:parser", ":core:data", ":core:map")
 include(":map:google", ":map:arcgis")
+include(":feature:explore")

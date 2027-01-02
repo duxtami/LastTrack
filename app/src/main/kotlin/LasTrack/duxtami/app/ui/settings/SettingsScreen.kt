@@ -91,7 +91,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
+import LasTrack.duxtami.app.ui.glass.LastWaveIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
@@ -124,6 +124,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -340,14 +341,24 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                IconBadge(Icons.Filled.Layers, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                                IconBadge(
+                                    if (prefs.navBarStyle == NavBarStyle.LIQUID_GLASS) {
+                                        ImageVector.vectorResource(R.drawable.ic_cupertino_logo_apple)
+                                    } else {
+                                        Icons.Filled.Layers
+                                    },
+                                    MaterialTheme.colorScheme.secondaryContainer,
+                                    MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
                                 Column {
                                     Text(stringResource(R.string.setting_interface_style), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            stringResource(R.string.setting_interface_style_desc)
-                                        } else {
+                                        if (prefs.navBarStyle == NavBarStyle.NORMAL) {
+                                            stringResource(R.string.ios_material_style_description)
+                                        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                                             stringResource(R.string.setting_interface_style_compat_desc)
+                                        } else {
+                                            stringResource(R.string.ios_icon_style_description)
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -377,9 +388,19 @@ fun SettingsScreen(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                         modifier = Modifier.weight(1f),
                                     ) {
+                                        if (style == NavBarStyle.LIQUID_GLASS) {
+                                            Icon(
+                                                painterResource(R.drawable.ic_cupertino_logo_apple),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        } else {
+                                            Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.size(6.dp))
                                         Text(
                                             stringResource(
-                                                if (style == NavBarStyle.LIQUID_GLASS) R.string.interface_style_liquid_glass
+                                                if (style == NavBarStyle.LIQUID_GLASS) R.string.ios_interface_name
                                                 else R.string.interface_style_material,
                                             ),
                                             maxLines = 1,

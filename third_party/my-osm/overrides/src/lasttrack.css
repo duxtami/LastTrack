@@ -1,0 +1,72 @@
+@font-face {
+  font-family: LastTrack;
+  src: url('/lasttrack-sans.ttf') format('truetype');
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+:root[data-lasttrack-interface] .app-shell {
+  --accent: var(--lasttrack-accent);
+  --text-primary: var(--lasttrack-text);
+  --text-secondary: var(--lasttrack-outline);
+  --surface: var(--lasttrack-surface);
+  --surface-solid: var(--lasttrack-surface);
+  --hairline: color-mix(in srgb, var(--lasttrack-outline), transparent 70%);
+  --hover: color-mix(in srgb, var(--lasttrack-accent), transparent 92%);
+}
+
+:root[data-lasttrack-interface='material'] .app-shell {
+  --radius-card: 28px;
+  --shadow-float: 0 3px 12px #00000024;
+  font-family: LastTrack, system-ui, sans-serif;
+}
+
+:root[data-lasttrack-interface='material'] .app-shell :is(button, input, select, textarea) {
+  font-family: inherit;
+}
+
+:root[data-lasttrack-interface='material'] :is(.sheet, .settings-dialog, .app-menu-panel, .filter-panel, .search-panel, .map-options-panel, .bookmarks-panel) {
+  border-radius: 28px;
+  backdrop-filter: none;
+  background: var(--surface-solid);
+}
+
+:root[data-lasttrack-interface='material'] :is(.app-menu-button, .filter-burger, .locate-button, .compass-button, .map-options-button) {
+  border-radius: 18px;
+  backdrop-filter: none;
+  background: var(--lasttrack-variant);
+  color: var(--text-primary);
+}
+
+:root[data-lasttrack-interface='material'] :is(.segmented-option.is-active, .nav-start, .run-confirm-go) {
+  background: var(--accent);
+  color: var(--lasttrack-on-accent);
+}
+
+:root[data-lasttrack-interface='material'] .segmented {
+  background: var(--lasttrack-variant);
+  border-radius: 24px;
+}
+
+:root[data-lasttrack-interface='ios'] :is(.app-menu-panel, .filter-panel, .map-options-panel, .bookmarks-panel) {
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  backdrop-filter: blur(24px) saturate(1.35);
+}
+
+:root[data-lasttrack-interface='ios'] :is(.app-menu-button, .filter-burger, .locate-button, .compass-button) {
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  backdrop-filter: blur(20px) saturate(1.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-lasttrack-interface] .app-shell *,
+  :root[data-lasttrack-interface] .app-shell *::before,
+  :root[data-lasttrack-interface] .app-shell *::after {
+    scroll-behavior: auto;
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}

@@ -1,0 +1,712 @@
+/* -------------------------------------------------------------------------
+   Panneau d'itinéraire
+   ------------------------------------------------------------------------- */
+.itinerary-panel {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - 32px));
+  z-index: 10;
+  background: var(--surface);
+  backdrop-filter: blur(20px) saturate(1.6);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-float);
+  padding: 16px 18px;
+  /* Le détail d'un trajet dépasse vite la hauteur de l'écran. L'en-tête —
+     départ, arrivée, modes, croix — reste en place et seul le corps défile
+     (`.itinerary-body`) : quand tout le panneau montait d'un bloc, la croix
+     partait avec (constaté sur appareil, demande explicite). */
+  max-height: calc(100vh - 32px); /* repli si `dvh` n'est pas connu */
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - 16px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* L'en-tête garde sa hauteur : c'est au corps de céder la place. */
+.itinerary-panel > :not(.itinerary-body) {
+  flex-shrink: 0;
+}
+
+/* Le corps défile jusqu'aux bords du panneau (marges négatives), et sa barre
+   de défilement est masquée — le doigt suffit, et un ascenseur dans une carte
+   flottante alourdirait la surface. */
+.itinerary-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 -18px -16px;
+  padding: 0 18px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.itinerary-body::-webkit-scrollbar {
+  display: none;
+}
+
+.itinerary-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(120, 120, 128, 0.16);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Zone de toucher agrandie sans changer le dessin : voir « Zones de toucher »
+   dans app/CLAUDE.md. */
+.itinerary-close::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+/* Points de départ / d'arrivée (façon Plans) */
+.itinerary-points {
+  padding-right: 30px;
+}
+
+.itinerary-point {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  position: relative;
+  /* Toutes les lignes ont la même hauteur : c'est elle qui règle la hauteur de
+     la zone défilante des étapes, calculée pour en laisser voir quatre et un
+     fragment de la cinquième. */
+  min-height: 26px;
+}
+
+.itinerary-points > .itinerary-point + .itinerary-point {
+  margin-top: 10px;
+}
+
+/* Trait de liaison entre les pastilles. Il court du départ et de chaque étape
+   vers le point suivant, et s'arrête donc à l'arrivée. Les rôles sont nommés
+   plutôt que déduits de `:first-child` / `:last-child` : les étapes vivent dans
+   leur propre conteneur défilant, où la position dans la fratrie ne dit plus
+   rien du rang dans le parcours. */
+.itinerary-point.is-origin-row::after,
+.itinerary-point.is-step-row::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 16px;
+  bottom: -12px;
+  width: 2px;
+  background: var(--hairline);
+}
+
+.itinerary-point-dot.is-step {
+  background: var(--accent);
+}
+
+/* Les étapes du parcours. Au-delà de quatre, la liste défile sur place plutôt
+   que d'allonger le panneau : elle est suivie des modes, du résultat et parfois
+   du détail d'un trajet, qui doivent rester atteignables. La hauteur laisse
+   voir un fragment de la cinquième ligne — c'est ce qui dit que ça continue. */
+.itinerary-steps {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.itinerary-steps.is-scrolling {
+  max-height: 146px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.itinerary-steps.is-scrolling::-webkit-scrollbar {
+  display: none;
+}
+
+.itinerary-steps + .itinerary-point {
+  margin-top: 10px;
+}
+
+/* Réordonner et retirer. Les flèches sont préférées au glisser-déposer : le
+   glissement natif ne fonctionne pas au doigt, et cette application est faite
+   pour être emportée. */
+.itinerary-step-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.itinerary-step-actions button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Pas de zone de toucher agrandie ici : les lignes d'étape ne font que 26 px
+   de haut, et la zone d'une ligne recouvrait le bas des boutons de la ligne
+   voisine — mesuré sur le téléphone (« Zones de toucher » dans app/CLAUDE.md). */
+
+.itinerary-step-actions button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+
+.itinerary-step-actions button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.itinerary-add-step {
+  margin-top: 10px;
+  margin-left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 590;
+  color: var(--accent);
+}
+
+.itinerary-add-step:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.itinerary-point-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+}
+
+.itinerary-point-dot.is-origin {
+  background: var(--open);
+}
+
+.itinerary-point-dot.is-destination {
+  background: var(--closed);
+}
+
+.itinerary-point-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.itinerary-point-label:hover {
+  color: var(--accent);
+}
+
+.itinerary-point-kind {
+  flex-shrink: 0;
+  /* « FROM » en capitales tient en 38 px : à 34, il débordait sur le
+     pictogramme de « My location » (« FROM⌖ »). */
+  width: 44px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.itinerary-point-value {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Éditeur d'adresse de départ */
+.itinerary-origin-editor {
+  flex: 1;
+  min-width: 0;
+}
+
+.itinerary-origin-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface-solid);
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: var(--text-secondary);
+}
+
+.itinerary-origin-field input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.itinerary-origin-field button {
+  color: var(--text-secondary);
+  display: flex;
+}
+
+.itinerary-origin-results {
+  margin-top: 6px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.itinerary-origin-result {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 6px;
+  text-align: left;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.itinerary-origin-result:last-child {
+  border-bottom: none;
+}
+
+.itinerary-origin-result:hover {
+  background: var(--hover);
+}
+
+.itinerary-origin-result svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.itinerary-origin-result-text {
+  min-width: 0;
+}
+
+.itinerary-origin-result-name {
+  font-size: 14px;
+  font-weight: 590;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.itinerary-origin-result-addr {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.itinerary-origin-hint {
+  padding: 10px 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* L'invitation à désigner l'endroit sur la carte. Elle est en tête des
+   résultats parce que c'est là que se porte le regard une fois le champ
+   ouvert, et elle n'a pas l'aspect d'un bouton : ce n'est pas elle qu'on
+   clique, c'est la carte. */
+.itinerary-origin-hint.is-map {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 6px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--accent);
+  font-weight: 590;
+}
+
+.itinerary-origin-hint.is-map svg {
+  flex-shrink: 0;
+}
+
+/* Carte armée : le curseur dit que le clic servira à répondre à la question
+   posée, et non à ouvrir une fiche. Le viseur ne remplace pas la phrase du
+   panneau — il n'existe pas au doigt. */
+.app-shell.is-picking .maplibregl-canvas,
+.app-shell.is-picking .maplibregl-canvas-container.maplibregl-interactive {
+  cursor: crosshair;
+}
+
+.itinerary-modes {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* « Partir plus tard » (`WhenPicker`, `WhenAt`) : les segments, puis les
+   jours en pastilles et l'heure en deux roues, au thème de l'application. */
+.itinerary-when {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.itinerary-when .segmented-option {
+  font-size: 13px;
+}
+
+.when-at {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Les jours défilent de côté, sans barre visible. */
+.when-days {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 -2px;
+  padding: 0 2px;
+}
+
+.when-days::-webkit-scrollbar {
+  display: none;
+}
+
+.when-day {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 17px;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.when-day.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Deux roues côte à côte ; la bande du milieu marque la valeur retenue. Trois
+   rangées de 36 px visibles (`ROW` dans `WhenAt.tsx`). */
+.when-clock {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 108px;
+  border-radius: 14px;
+  background: rgba(120, 120, 128, 0.1);
+}
+
+.when-clock::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(120, 120, 128, 0.18);
+  pointer-events: none;
+}
+
+.when-wheel {
+  position: relative;
+  width: 64px;
+  height: 108px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  /* Une rangée vide au-dessus et au-dessous : la première et la dernière
+     valeur peuvent venir au milieu. */
+  padding: 36px 0;
+  box-sizing: border-box;
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+}
+
+.when-wheel::-webkit-scrollbar {
+  display: none;
+}
+
+.when-wheel-value {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  scroll-snap-align: center;
+  cursor: pointer;
+}
+
+.when-wheel-value.is-active {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.when-colon {
+  position: relative;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+/* Sous la durée et le bouton, sur toute la largeur : à côté, le texte se
+   tassait en colonne et repoussait « 52 min » sur deux lignes. */
+.itinerary-when-result {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+/* Les événements officiels sur le trajet : sous la durée, sur toute la
+   largeur, à la couleur de l'alerte. */
+.itinerary-events {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.itinerary-events li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.itinerary-events svg {
+  flex: none;
+  margin-top: 2px;
+  color: #ff9500;
+}
+
+.itinerary-mode {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.itinerary-mode.is-active {
+  background: var(--accent);
+  color: white;
+}
+
+.itinerary-status {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.itinerary-status.is-error {
+  color: var(--closed);
+}
+
+.itinerary-result {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.itinerary-duration {
+  white-space: nowrap;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.itinerary-distance {
+  white-space: nowrap;
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+
+/* Domicile et travail : deux raccourcis **empilés** au-dessus des résultats, et
+   non côte à côte. Ce sont deux destinations parmi celles qu'on peut choisir,
+   pas deux boutons d'une barre d'outils : ils appartiennent donc à la même
+   colonne que les résultats, et se lisent d'un même mouvement de l'œil. Ils
+   s'effacent dès qu'on tape — c'est alors la recherche qui doit occuper la
+   place. */
+.itinerary-origin-result.is-shortcut .itinerary-origin-result-addr {
+  opacity: 0.75;
+}
+
+/* Le rôle qu'on est en train de définir : le champ attend une adresse, et la
+   ligne le dit au lieu de laisser croire à un raccourci inerte. */
+.itinerary-origin-result.is-assigning {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.itinerary-origin-result.is-assigning .itinerary-origin-result-addr {
+  color: var(--accent);
+  opacity: 1;
+  font-weight: 600;
+}
+
+/* Les pictogrammes de la barre de recherche (`KindIcon`), à la taille de cette
+   liste plus serrée : ni la colonne de 52 px ni son trait. */
+.itinerary-origin-result .search-result-icon {
+  width: 28px;
+  border-right: 0;
+}
+
+/* Le fichier ouvert (`GeoFileCard`) : une carte au bas de l'écran, au-dessus
+   de la carte, comme le message d'état. */
+.geofile-card {
+  position: absolute;
+  z-index: 6;
+  left: max(16px, env(safe-area-inset-left));
+  /* La colonne de boutons du bord droit (44 px et sa marge) reste dégagée. */
+  right: calc(max(16px, env(safe-area-inset-right)) + 56px);
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px));
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 18px;
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+}
+
+.geofile-icon {
+  flex: none;
+  color: #af52de;
+}
+
+.geofile-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+/* Deux lignes au plus : à côté de « Suivre », une seule coupait tout nom. */
+.geofile-text strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.geofile-saved {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--open, #34c759);
+}
+
+.geofile-save,
+.geofile-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.geofile-save {
+  background: #af52de;
+  color: #fff;
+}
+
+/* Suivre la trace, à pied ou à vélo : deux ronds au bleu de la navigation. */
+.geofile-follow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+/* Le voile du glisser-déposer (version Docker, grand écran). */
+.geofile-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(175, 82, 222, 0.18);
+  border: 3px dashed #af52de;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* Un parcours de dossier raccourci (`tourNotice`) : une ligne sous le panneau. */
+.tour-notice {
+  position: absolute;
+  z-index: 7;
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px));
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.9);
+  color: #fff;
+  font-size: 13.5px;
+  line-height: 1.35;
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L'APK « sans musique » (MYOSM_MUSIC=0, voir build.gradle) : Play Protect bloque,
+     dans certains pays, tout APK téléchargé par navigateur qui déclare ce service. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name="org.osmlocal.plans.MediaNotificationListener" tools:node="remove" />
+    </application>
+</manifest>

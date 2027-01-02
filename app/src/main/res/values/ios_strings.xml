@@ -1,0 +1,5 @@
+<resources>
+    <string name="ios_interface_name">iOS · Liquid Glass</string>
+    <string name="ios_icon_style_description">Cupertino symbols and Liquid Glass controls</string>
+    <string name="ios_material_style_description">Material You symbols and solid controls</string>
+</resources>

@@ -1,0 +1,19 @@
+{
+  "project": "MY OSM",
+  "repository": "https://github.com/Gris-S/my-osm",
+  "revision": "6999f7dbc2549a63dc541cbae2fca16dd8695446",
+  "license": "GPL-3.0-or-later",
+  "nativeRuntime": "com.capacitorjs:core:6.2.1",
+  "nativePlugins": [
+    {
+      "name": "app",
+      "version": "6.0.2",
+      "integrity": "sha512-SiGTGgslK4TbWJVImCUL1odul7/YFkVfkYtAYS9AAEzQpxBECBeRnuN3FFBcfZ9eiN1XxFBFchhiwpxtx/c7yQ=="
+    },
+    {
+      "name": "filesystem",
+      "version": "6.0.3",
+      "integrity": "sha512-PdIP/yOGAbG1lq1wbFbSPhXQ9/5lpTpeiok2NneawJOk6UXvy9W7QZXRo7wXAP7J6FdzU7bKfOORRXpOJpgXyw=="
+    }
+  ]
+}

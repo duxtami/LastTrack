@@ -2,6 +2,7 @@ package LasTrack.duxtami.app.ui.maps
 
 internal enum class MapboxFailure(val description: String) {
     NETWORK("Some Mapbox resources failed. Check your connection or style."),
+    RENDERER("The map renderer could not start. Restart the map to try a compatible display mode."),
     AUTH("Mapbox denied access. Check the public token and style permissions."),
     LIMIT("Mapbox rate limit reached. Your map selection is unchanged."),
 }

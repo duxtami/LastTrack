@@ -11,7 +11,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,6 +46,8 @@ class MainViewModel @Inject constructor(
 
     private val _sharedFileUri = MutableStateFlow<String?>(null)
     val sharedFileUri: StateFlow<String?> = _sharedFileUri
+    private val _openExplore = MutableStateFlow(false)
+    val openExplore: StateFlow<Boolean> = _openExplore
     private val queuedFiles = java.util.ArrayDeque<String>()
 
     fun setSharedPlaceInput(input: String?) {
@@ -54,6 +56,14 @@ class MainViewModel @Inject constructor(
 
     fun requestMapTarget(latitude: Double, longitude: Double, title: String?) {
         mapSessionState.requestTargetLocation(latitude, longitude, title)
+    }
+
+    fun requestExplore() {
+        _openExplore.value = true
+    }
+
+    fun consumeExploreRequest() {
+        _openExplore.value = false
     }
 
     fun setSharedFileUri(uri: String?) {
@@ -68,7 +78,7 @@ class MainViewModel @Inject constructor(
 }
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     @javax.inject.Inject
     lateinit var recordingManager: LasTrack.duxtami.app.ui.maps.TrackRecordingManager
@@ -100,6 +110,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (openInExplorer(intent)) return
         val action = intent.action
         val mimeType = intent.type?.lowercase().orEmpty()
 
@@ -211,6 +222,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openInExplorer(incoming: Intent): Boolean {
+        val scheme = incoming.data?.scheme?.lowercase()
+        val direct = incoming.action == Intent.ACTION_VIEW && scheme in setOf("myosm-sync", "google.navigation")
+        val file = when (incoming.action) {
+            Intent.ACTION_VIEW -> incoming.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        }?.takeIf { it.scheme in setOf("content", "file") }
+        val name = file?.let(::queryDisplayName).orEmpty()
+        val geoJson = file != null && (
+            name.endsWith(".geojson", ignoreCase = true) ||
+                incoming.type?.lowercase() in setOf("application/geo+json", "application/vnd.geo+json")
+            )
+        if (!direct && !geoJson) return false
+        val forwarded = if (geoJson && file != null) {
+            org.osmlocal.plans.ExplorerIncoming.prepareFile(applicationContext, file, name.ifBlank { "Imported.geojson" })
+        } else incoming
+        setIntent(forwarded)
+        supportFragmentManager.fragments.filterIsInstance<org.osmlocal.plans.ExplorerFragment>()
+            .forEach { it.deliverIntent(forwarded) }
+        mainViewModel.requestExplore()
+        return true
+    }
+
     private fun looksLikeMapLinkOrCoords(text: String): Boolean {
         val lower = text.lowercase()
         return lower.contains("maps.app.goo.gl") ||
@@ -313,6 +353,7 @@ class MainActivity : ComponentActivity() {
             onDispose {}
         }
         LastTrackTheme(p.themeMode, p.dynamicColor, p.amoled) {
+            val openExplore by mainViewModel.openExplore.collectAsStateWithLifecycle()
             LasTrackApp(
                 navBarStyle = p.navBarStyle,
                 mapBottomDark = mapBottomDark,
@@ -321,6 +362,8 @@ class MainActivity : ComponentActivity() {
                 onRequestMapTarget = mainViewModel::requestMapTarget,
                 sharedFileUri = sharedFile,
                 onConsumeSharedFile = { mainViewModel.setSharedFileUri(null) },
+                openExplore = openExplore,
+                onConsumeExploreRequest = mainViewModel::consumeExploreRequest,
             )
         }
     }

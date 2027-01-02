@@ -37,6 +37,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: third_party/my-osm/upstream/app/package-lock.json
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -60,6 +67,9 @@ jobs:
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
         run: ./gradlew :core:model:test :core:parser:test :core:map:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
 
+      - name: Verify Explore web tests
+        run: node build/my-osm-web/node_modules/vitest/vitest.mjs run --root build/my-osm-web --reporter=dot
+
       - name: Verify Signed Release APK
         if: ${{ env.RELEASE_KEYSTORE_BASE64 != '' }}
         run: |
@@ -77,6 +87,9 @@ jobs:
         working-directory: app/build/outputs/apk/release
         run: sha256sum *.apk > SHA256SUMS.txt
 
+      - name: Package corresponding source
+        run: git archive --format=tar.gz HEAD -o app/build/outputs/apk/release/LastTrack-source.tar.gz
+
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -84,6 +97,7 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
+            app/build/outputs/apk/release/LastTrack-source.tar.gz
           if-no-files-found: error
           retention-days: 30
 

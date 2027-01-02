@@ -1,0 +1,390 @@
+/* ---------------------------------------------------------------------------
+   Mode Visite (`src/visit/`) : le panneau d'un dossier en visite, et la barre
+   « Sauter · De côté · Terminer » pendant sa navigation. Couleurs de la
+   maquette du 15 octobre 2026 : violet pour « à faire », vert pour « fait »,
+   gris pour « de côté ».
+   --------------------------------------------------------------------------- */
+
+.visit-panel {
+  position: absolute;
+  z-index: 6;
+  left: max(16px, env(safe-area-inset-left));
+  /* La colonne de boutons du bord droit (44 px et sa marge) reste dégagée. */
+  right: calc(max(16px, env(safe-area-inset-right)) + 56px);
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px));
+  max-width: 480px;
+  max-height: min(62vh, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 14px 12px;
+  border-radius: var(--radius-card);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+}
+
+.visit-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.visit-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.visit-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.visit-title strong {
+  font-size: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visit-title span {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.visit-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+}
+
+.visit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.visit-primary,
+.visit-secondary {
+  min-height: 48px;
+  border-radius: 24px;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+}
+
+.visit-primary {
+  flex: 1.3;
+  background: var(--accent);
+  color: #fff;
+}
+
+.visit-primary span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.visit-primary small {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visit-secondary {
+  flex: 1;
+  background: rgba(175, 82, 222, 0.14);
+  color: #9a3fc4;
+}
+
+.visit-primary:disabled,
+.visit-secondary:disabled {
+  opacity: 0.45;
+}
+
+.visit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: none;
+}
+
+.visit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  border-top: 1px solid rgba(120, 120, 128, 0.16);
+}
+
+.visit-row-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #af52de;
+}
+
+.visit-row-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 6px 0;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.visit-row-name strong {
+  max-width: 100%;
+  font-size: 15.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visit-row-name span {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.visit-row-chip {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(175, 82, 222, 0.14);
+  color: #9a3fc4;
+}
+
+.visit-row.is-done .visit-row-dot {
+  background: #248a3d;
+}
+
+.visit-row.is-done .visit-row-name strong {
+  text-decoration: line-through;
+}
+
+.visit-row.is-done .visit-row-chip {
+  background: rgba(52, 199, 89, 0.16);
+  color: #1e7a34;
+}
+
+.visit-row.is-aside {
+  opacity: 0.55;
+}
+
+.visit-row.is-aside .visit-row-dot {
+  background: #aeaeb2;
+}
+
+.visit-row.is-aside .visit-row-chip {
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+}
+
+.visit-reset {
+  align-self: center;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.visit-tour {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.visit-segmented .segmented-option {
+  font-size: 13.5px;
+}
+
+.visit-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.visit-end select {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(120, 120, 128, 0.3);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.visit-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.visit-chip {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  font-size: 13.5px;
+  font-weight: 700;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+}
+
+.visit-chip.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.visit-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(120, 120, 128, 0.1);
+}
+
+.visit-preview strong {
+  font-size: 16px;
+}
+
+.visit-preview span,
+.visit-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+/* Pendant la navigation : juste au-dessus de la barre du bas (sa hauteur
+   mesurée arrive en `bottom`, depuis `useNavDockClearance`), à gauche de la
+   colonne de droite. En haut, elle tombait sur le burger et la météo. */
+.visit-bar {
+  position: absolute;
+  z-index: 12;
+  left: max(16px, env(safe-area-inset-left));
+  right: calc(max(16px, env(safe-area-inset-right)) + 56px);
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 18px;
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+}
+
+.visit-bar-head {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
+
+/* Le violet de la maquette « Mode Visite ». */
+.visit-bar-step {
+  min-width: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: #9b3fd1;
+  color: #fff;
+}
+
+.visit-bar-step small {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.visit-bar-step strong {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.visit-bar-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 4px;
+}
+
+.visit-bar-target {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.visit-bar-then {
+  margin-top: 3px;
+  font-size: 14px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  /* Deux lignes, comme la maquette : sur une seule, le second lieu était coupé. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.visit-bar-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.visit-bar-actions button {
+  flex: 1;
+  min-height: 42px;
+  border-radius: 21px;
+  font-size: 14px;
+  font-weight: 600;
+  background: rgba(120, 120, 128, 0.14);
+  color: var(--text-primary);
+}
+
+.visit-bar-actions .is-finish {
+  background: #ff3b30;
+  color: #fff;
+  font-weight: 700;
+}

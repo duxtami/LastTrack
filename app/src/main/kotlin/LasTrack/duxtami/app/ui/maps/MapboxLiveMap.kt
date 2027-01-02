@@ -21,6 +21,9 @@ import LasTrack.duxtami.app.ui.logs.AppLogger
 import LasTrack.duxtami.app.ui.places.PlaceIcons
 import android.graphics.Color
 import android.graphics.Bitmap
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
+import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +67,7 @@ import com.mapbox.maps.extension.style.terrain.generated.removeTerrain
 import com.mapbox.maps.extension.style.terrain.generated.setTerrain
 import com.mapbox.maps.extension.style.terrain.generated.terrain
 import com.mapbox.maps.plugin.animation.MapAnimationOptions
+import com.mapbox.maps.plugin.Plugin
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.annotation.annotations
 import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
@@ -77,6 +81,7 @@ import com.mapbox.maps.plugin.gestures.addOnMapClickListener
 import com.mapbox.maps.plugin.gestures.addOnMapLongClickListener
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.scalebar.scalebar
+import com.mapbox.maps.renderer.RendererSetupErrorListener
 import org.osmdroid.util.BoundingBox
 
 class MapboxController(private val view: MapView) {
@@ -250,10 +255,16 @@ fun MapboxLiveMap(
     }
     val recHeadBmp = remember(context) { MapMarkerArt.createRecordingHead(context) }
 
-    val mapView = remember(token) {
+    var useTextureView by remember(token) { mutableStateOf(true) }
+    var retryCount by remember(token) { mutableStateOf(0) }
+    val mapView = remember(token, useTextureView, retryCount) {
         MapboxOptions.accessToken = token
-        // Use TextureView so Mapbox renders reliably inside Compose overlays, Liquid Glass pills, and edge-to-edge layouts.
-        MapView(context, MapInitOptions(context, textureView = true, styleUri = null)).apply {
+        MapView(context, MapInitOptions(
+            context,
+            plugins = MapInitOptions.defaultPluginList.filterNot { it.id == Plugin.MAPBOX_LIFECYCLE_PLUGIN_ID },
+            textureView = useTextureView,
+            styleUri = null,
+        )).apply {
             mapboxMap.setCamera(
                 CameraOptions.Builder()
                     .center(Point.fromLngLat(initialCamera.longitude, initialCamera.latitude))
@@ -290,7 +301,6 @@ fun MapboxLiveMap(
         }
     }
     var lastLoadedStyleKey by remember(mapView) { mutableStateOf<String?>(null) }
-    var retryCount by remember(mapView) { mutableStateOf(0) }
     var styleLoadGeneration by remember(mapView) { mutableStateOf(0) }
     var mapDisposed by remember(mapView) { mutableStateOf(false) }
     var mapStarted by remember(mapView) { mutableStateOf(false) }
@@ -304,16 +314,19 @@ fun MapboxLiveMap(
         apply3dIfNeeded(style, currentMap3d)
         replayRenderer.onStyleLoaded()
         styleRevision += 1
-        styleLoading = false
-        if (loadingError == MapboxFailure.NETWORK) loadingError = null
     }
 
     DisposableEffect(mapView, lifecycleOwner) {
         var isDisposed = false
         fun ensureStarted() {
-            if (!isDisposed && !mapDisposed && !mapStarted) {
-                mapStarted = true
+            if (!isDisposed && !mapDisposed && !mapStarted && mapView.isAttachedToWindow &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 runCatching { mapView.onStart() }
+                    .onSuccess { mapStarted = true }
+                    .onFailure {
+                        loadingError = MapboxFailure.RENDERER
+                        AppLogger.w("Mapbox", "Map renderer could not start")
+                    }
             }
         }
         fun ensureStopped() {
@@ -330,10 +343,16 @@ fun MapboxLiveMap(
                 else -> Unit
             }
         }
+        val attachment = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = ensureStarted()
+            override fun onViewDetachedFromWindow(view: View) = ensureStopped()
+        }
+        mapView.addOnAttachStateChangeListener(attachment)
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ensureStarted()
         onDispose {
             isDisposed = true
+            mapView.removeOnAttachStateChangeListener(attachment)
             lifecycleOwner.lifecycle.removeObserver(observer)
             ensureStopped()
         }
@@ -342,6 +361,25 @@ fun MapboxLiveMap(
     DisposableEffect(mapView) {
         controller.disposed = false
         createdCallback(controller)
+        val rendererErrorListener = RendererSetupErrorListener {
+            if (!mapDisposed) {
+                styleLoading = false
+                loadingError = MapboxFailure.RENDERER
+                AppLogger.w("Mapbox", "Map display initialization failed")
+            }
+        }
+        mapView.addRendererSetupErrorListener(rendererErrorListener)
+        val memoryCallbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(configuration: Configuration) = Unit
+            override fun onLowMemory() {
+                if (!mapDisposed) runCatching { mapView.onLowMemory() }
+            }
+            override fun onTrimMemory(level: Int) {
+                if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) onLowMemory()
+            }
+        }
+        context.registerComponentCallbacks(memoryCallbacks)
         replayRenderer.start()
         controller.onCameraInteraction = replayRenderer::onCameraInteraction
         mapView.mapboxMap.addOnMapClickListener { point -> clickCallback(point.latitude(), point.longitude()); true }
@@ -378,7 +416,10 @@ fun MapboxLiveMap(
             }
         }
         val loadedSubscription = mapView.mapboxMap.subscribeMapLoaded {
-            if (!mapDisposed && loadingError == MapboxFailure.NETWORK) loadingError = null
+            if (!mapDisposed) {
+                styleLoading = false
+                if (loadingError == MapboxFailure.NETWORK) loadingError = null
+            }
         }
         onDispose {
             if (mapStarted) {
@@ -396,13 +437,17 @@ fun MapboxLiveMap(
             runCatching { idleSubscription.cancel() }
             runCatching { errorSubscription.cancel() }
             runCatching { loadedSubscription.cancel() }
+            runCatching { mapView.removeRendererSetupErrorListener(rendererErrorListener) }
+            context.unregisterComponentCallbacks(memoryCallbacks)
             runCatching { layers?.dispose() }
             runCatching { mapView.onDestroy() }
         }
     }
 
     // Load Mapbox style only when style key actually changes (prevents redundant bursts & 429s)
-    LaunchedEffect(mapView, basemapId, preferences.mapboxStyleUri, retryCount) {
+    LaunchedEffect(mapView, mapStarted, basemapId, preferences.mapboxStyleUri, retryCount) {
+        if (!mapStarted || mapDisposed) return@LaunchedEffect
+        if (loadingError == MapboxFailure.RENDERER) return@LaunchedEffect
         val studioUri = preferences.mapboxStyleUri.trim()
         val safeStudioUri = if (studioUri.startsWith("mapbox://styles/") && MapboxRequests.validStyleUri(studioUri)) {
             studioUri
@@ -433,7 +478,8 @@ fun MapboxLiveMap(
 
         try {
             mapView.mapboxMap.loadStyle(styleUri) { style ->
-                if (mapDisposed || lastLoadedStyleKey != styleKey || styleLoadGeneration != generation) return@loadStyle
+                if (mapDisposed || loadingError == MapboxFailure.RENDERER ||
+                    lastLoadedStyleKey != styleKey || styleLoadGeneration != generation) return@loadStyle
                 installStyle(style)
             }
         } catch (failure: Exception) {
@@ -441,8 +487,12 @@ fun MapboxLiveMap(
             loadingError = MapboxRequests.classify(failure.message.orEmpty())
             AppLogger.w("Mapbox", "Style initialization failed")
         }
+    }
+
+    LaunchedEffect(mapView, mapStarted, styleLoading, styleLoadGeneration) {
+        if (!mapStarted || !styleLoading) return@LaunchedEffect
         delay(25_000L)
-        if (!mapDisposed && styleLoading && styleLoadGeneration == generation) {
+        if (!mapDisposed && styleLoading) {
             styleLoading = false
             loadingError = MapboxFailure.NETWORK
         }
@@ -685,10 +735,9 @@ fun MapboxLiveMap(
         }
     }
 
-    LaunchedEffect(preferences.showMapPlaces, mapView) {
-        if (replaySample != null) return@LaunchedEffect
-        val (box, zoom) = controller.viewport()
-        viewportCallback(box, zoom)
+    LaunchedEffect(preferences.showMapPlaces, mapView, mapStarted, styleRevision) {
+        if (replaySample != null || !mapStarted || styleRevision == 0) return@LaunchedEffect
+        runCatching { controller.viewport() }.onSuccess { (box, zoom) -> viewportCallback(box, zoom) }
     }
 
     Box(modifier) {
@@ -725,9 +774,17 @@ fun MapboxLiveMap(
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (message != MapboxFailure.AUTH) {
                             TextButton(enabled = cooldown == 0L, onClick = {
-                                retryCount += 1
-                                loadingError = null
-                            }) { Text(if (cooldown > 0L) "Retry in ${cooldown}s" else "Retry Mapbox") }
+                                if (message == MapboxFailure.RENDERER) {
+                                    useTextureView = !useTextureView
+                                } else {
+                                    retryCount += 1
+                                    loadingError = null
+                                }
+                            }) { Text(when {
+                                cooldown > 0L -> "Retry in ${cooldown}s"
+                                message == MapboxFailure.RENDERER -> "Restart map"
+                                else -> "Retry Mapbox"
+                            }) }
                         }
                         onFallbackProvider?.let { switch ->
                             TextButton(onClick = switch) { Text("Google Maps") }

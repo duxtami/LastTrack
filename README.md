@@ -13,14 +13,20 @@ duplicate locations, stationary drift and implausible jumps; pauses create separ
 
 ## Build
 
-Open the folder in a current Android Studio and sync (it downloads Gradle 8.9 from
-`gradle/wrapper/gradle-wrapper.properties`; the wrapper JAR is not committed - run `gradle wrapper` once if you want
-`./gradlew`). Run the `app` configuration, or:
+Build APKs exclusively in GitHub Actions using `.github/workflows/build.yml`.
+Push changes to `main`, or start **Build APK** from the repository's **Actions** tab.
+To rebuild the current committed `main` version from the command line:
 
+```sh
+gh workflow run build.yml --repo duxtami/LastTrack --ref main
 ```
-./gradlew :app:assembleDebug
-./gradlew test            # all JVM unit tests
-```
+
+The workflow sets up JDK 17, Gradle 8.9 and Node.js 22, builds the bundled Explore
+map from the pinned source and lockfile under `third_party/my-osm/`, runs native
+and web tests, and assembles the release APK. Release signing uses repository
+secrets. Download **LastTrack-Release-APK** from the completed run's artifacts; it
+contains the APK, its SHA-256 checksum and the corresponding source archive.
+Do not assemble or package APKs locally.
 
 Dependency versions are pinned in `gradle/libs.versions.toml`. They are deliberately conservative; bump them as you like.
 
@@ -98,7 +104,7 @@ Unsupported KML geometry (polygons, models, network links, overlays) is skipped,
 
 ## Maps, sharing and recording
 
-Home, Maps and Saved Places are the main navigation tabs. Settings persists the selected provider,
+Home, Maps, Explore and Saved Places are the main navigation tabs. Settings persists the selected provider,
 style and map controls. Saved places support custom icons, persistent marker colors and backups.
 GPX/KML/KMZ files can be opened or shared into the app, including multiple shared attachments.
 Shared Google Maps links resolve coordinates and can be inspected on the selected map or saved.
@@ -108,7 +114,38 @@ destinations are rejected instead of saving the wrong pin.
 
 ## Intentionally postponed
 
-Offline region downloads, route editing, format conversion on export, and cloud sync.
+Native route editing and format conversion on export. Explore supports offline
+map areas and its own optional server sync; its route calculation still needs a
+connection.
+
+## Explore: MY OSM
+
+The **Explore** tab bundles MY OSM's actual React/MapLibre application locally,
+including its original category symbols and menus. It is available without a
+Mapbox token. It includes place search and details, category filtering, home/work
+shortcuts, recent searches, opening hours, transit departures and journeys,
+walking/cycling/driving directions, navigation with voice guidance, visit lists,
+running history, offline area downloads, satellite/terrain/buildings, weather,
+air quality, optional live layers, street photos and OpenStreetMap contributions.
+Services retain their original coverage and optional key/account requirements.
+The native bridge supplies app-private offline files, sensors, speech, media
+controls and transit get-off alerts; Android grants the relevant permissions on
+request. LastTrack's native Maps tab continues to provide its existing recording,
+route replay, saved-place and Indian live-train features.
+
+Choose **Settings → Appearance → Interface style** for Material You or the
+iOS-inspired Liquid Glass treatment. The same choice updates Explore's surfaces,
+colors and controls. Explore retains MY OSM's own local folders, trips, search
+history, offline areas and optional service settings; native LastTrack routes and
+Places use their existing storage. Back closes Explore's open panel before
+returning to native navigation. The standalone MY OSM APK updater is disabled
+inside LastTrack.
+
+The complete imported application source, original licence and native plugin
+sources are included under `third_party/my-osm/`; LastTrack-specific web
+adaptations are isolated in `overrides/`. See `third_party/my-osm/README.md` for
+the pinned revision, build procedure and redistribution details. GitHub build
+artifacts include the corresponding repository source archive beside the APK.
 
 ## Journey replay and trains
 

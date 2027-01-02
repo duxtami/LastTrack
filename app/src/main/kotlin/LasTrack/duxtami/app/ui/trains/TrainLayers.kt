@@ -41,6 +41,12 @@ internal fun TrainLayers(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val track = remember(view) { view.annotations.createPolylineAnnotationManager() }
     val dots = remember(view) { view.annotations.createCircleAnnotationManager() }
+    val networkIcons = remember(view) {
+        view.annotations.createPointAnnotationManager().apply {
+            iconAllowOverlap = true
+            iconIgnorePlacement = true
+        }
+    }
     val trains = remember(view) {
         view.annotations.createPointAnnotationManager().apply {
             iconRotationAlignment = IconRotationAlignment.MAP
@@ -50,9 +56,10 @@ internal fun TrainLayers(
     }
     DisposableEffect(view) {
         onDispose {
-            view.annotations.removeAnnotationManager(track)
-            view.annotations.removeAnnotationManager(dots)
-            view.annotations.removeAnnotationManager(trains)
+            runCatching { view.annotations.removeAnnotationManager(track) }
+            runCatching { view.annotations.removeAnnotationManager(dots) }
+            runCatching { view.annotations.removeAnnotationManager(networkIcons) }
+            runCatching { view.annotations.removeAnnotationManager(trains) }
         }
     }
     LaunchedEffect(track, route) {
@@ -71,18 +78,30 @@ internal fun TrainLayers(
             })
         }
     }
-    LaunchedEffect(dots, visible, viewport != null, lifecycle) {
+    val density = view.resources.displayMetrics.density
+    val liveIcon = remember(density) { createNetworkTrainBitmap(true, density) }
+    val estimatedIcon = remember(density) { createNetworkTrainBitmap(false, density) }
+    LaunchedEffect(dots, networkIcons, visible, viewport != null, lifecycle) {
         dots.deleteAll()
+        networkIcons.deleteAll()
         if (visible.isEmpty()) return@LaunchedEffect
         val now = Instant.now()
-        val markers = dots.create(visible.map { train ->
+        if (viewport == null) {
+            dots.create(visible.map { train ->
+                CircleAnnotationOptions().withPoint(train.coordinates.point())
+                    .withCircleColor(if (train.live) Color.rgb(13, 172, 208) else Color.rgb(99, 108, 121))
+                    .withCircleRadius(3.5)
+                    .withCircleStrokeColor(Color.WHITE).withCircleStrokeWidth(1.0)
+            })
+            return@LaunchedEffect
+        }
+        val markers = networkIcons.create(visible.map { train ->
             val position = train.mapPositionAt(now, animate = viewport != null)
-            CircleAnnotationOptions().withPoint(position.point())
-                .withCircleColor(if (train.live) Color.rgb(13, 172, 208) else Color.rgb(99, 108, 121))
-                .withCircleRadius(if (viewport == null) 3.0 else 6.0)
-                .withCircleStrokeColor(Color.WHITE).withCircleStrokeWidth(1.0)
+            PointAnnotationOptions().withPoint(position.point())
+                .withIconImage(if (train.live) liveIcon else estimatedIcon)
+                .withIconAnchor(IconAnchor.CENTER).withIconSize(0.875 / density)
         })
-        if (viewport != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 val time = Instant.now()
                 val changed = markers.filterIndexed { index, marker ->
@@ -92,13 +111,19 @@ internal fun TrainLayers(
                         true
                     }
                 }
-                if (changed.isNotEmpty()) dots.update(changed)
+                if (changed.isNotEmpty()) networkIcons.update(changed)
                 delay(1_000)
             }
         }
     }
-    val density = view.resources.displayMetrics.density
     val icon = remember(density) { createReplayVehicleBitmap(ReplayVehicle.TRAIN, density) }
+    DisposableEffect(liveIcon, estimatedIcon, icon) {
+        onDispose {
+            liveIcon.recycle()
+            estimatedIcon.recycle()
+            icon.recycle()
+        }
+    }
     LaunchedEffect(trains, motion, selected, viewport != null, lifecycle) {
         trains.deleteAll()
         if (motion == null && selected == null) return@LaunchedEffect

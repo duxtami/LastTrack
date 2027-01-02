@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="explore_media_controls">LastTrack navigation media controls</string>
+    <string name="get_off_channel">Get-off alerts</string>
+    <string name="get_off_watch_channel">Get-off alert tracking</string>
+    <string name="get_off_watch_title">Get-off alert on: following your train</string>
+</resources>

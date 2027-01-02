@@ -1,0 +1,19 @@
+{
+  "appId": "LasTrack.duxtami.app",
+  "appName": "LastTrack",
+  "webDir": "public",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false,
+    "minWebViewVersion": 109
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    }
+  }
+}

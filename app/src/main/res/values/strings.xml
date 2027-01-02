@@ -8,6 +8,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_routes">Routes</string>
     <string name="nav_maps">Maps</string>
+    <string name="nav_explore">Explore</string>
     <string name="nav_saved_places">Places</string>
     <string name="nav_settings">Settings</string>
     <string name="cd_back">Back</string>
@@ -163,7 +164,7 @@
     <string name="about_privacy">Privacy</string>
     <string name="about_privacy_text">LastTrack stores routes, tracks, and saved places locally on your device. Online maps and place searches contact the selected provider and OpenStreetMap services. Mapbox requires your own public access token and follows the provider privacy terms available through the map attribution controls.</string>
     <string name="about_licenses">Open-source libraries</string>
-    <string name="about_licenses_text">LastTrack is built with Kotlin, kotlinx.coroutines, Jetpack Compose, Material 3 Expressive, Google Sans Flex, osmdroid, AndroidX (Navigation, Lifecycle, Room, DataStore) and Dagger Hilt under Apache License 2.0.\n\nRoute preview city names adapted from GeoNames cities15000 (geonames.org), CC BY 4.0 (creativecommons.org/licenses/by/4.0/).</string>
+    <string name="about_licenses_text">LastTrack is built with Kotlin, kotlinx.coroutines, Jetpack Compose, Material 3 Expressive, Google Sans Flex, osmdroid, AndroidX (Navigation, Lifecycle, Room, DataStore) and Dagger Hilt under Apache License 2.0.\n\nExplore includes MY OSM (Gris-S/my-osm), GPL-3.0-or-later, with its original source and service credits. Capacitor, its App and Filesystem plugins, React, MapLibre and Lucide retain their upstream licences.\n\niOS interface symbols follow LastWave-Native and Rapleify; Ionicons vectors retain the MIT licence. Full source and notices are included in the project and build source archive.\n\nRoute preview city names adapted from GeoNames cities15000 (geonames.org), CC BY 4.0 (creativecommons.org/licenses/by/4.0/).</string>
 
     <!-- Saved Places & Coordinates -->
     <string name="search_places_hint">Search saved places…</string>
@@ -195,7 +196,7 @@
     <string name="park_bike_reminder_desc">Save your parking spot in Places. During a recording, a parking pin is also saved with the route.</string>
     <string name="action_open_google_maps">Open in Google Maps</string>
     <string name="setting_interface_style">Interface style</string>
-    <string name="setting_interface_style_desc">Choose Liquid Glass or Material for the bottom bar and map controls</string>
+    <string name="setting_interface_style_desc">Choose iOS Liquid Glass with Cupertino icons or Material You across the app</string>
     <string name="setting_interface_style_compat_desc">Choose frosted glass or Material for the bottom bar and map controls. Blur needs Android 12+.</string>
     <string name="interface_style_liquid_glass">Liquid Glass</string>
     <string name="interface_style_material">Material</string>

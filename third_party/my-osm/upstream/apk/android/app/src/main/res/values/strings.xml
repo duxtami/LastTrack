@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MY OSM</string>
+    <string name="title_activity_main">MY OSM</string>
+    <string name="package_name">org.osmlocal.plans</string>
+    <string name="custom_url_scheme">org.osmlocal.plans</string>
+    <string name="get_off_channel">Get-off alerts</string>
+    <string name="get_off_watch_channel">Get-off alert tracking</string>
+    <string name="get_off_watch_title">Get-off alert on: following your train</string>
+</resources>

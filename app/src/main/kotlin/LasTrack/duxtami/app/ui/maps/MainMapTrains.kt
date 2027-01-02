@@ -5,6 +5,7 @@ import LasTrack.duxtami.app.ui.trains.NetworkTrain
 import LasTrack.duxtami.app.ui.trains.TrainLayers
 import LasTrack.duxtami.app.ui.trains.TrainNetwork
 import LasTrack.duxtami.app.ui.trains.TrainRepository
+import LasTrack.duxtami.app.ui.trains.createNetworkTrainBitmap
 import LasTrack.duxtami.app.ui.trains.mapPositionAt
 import LasTrack.duxtami.app.ui.trains.nearest
 import LasTrack.duxtami.app.ui.trains.trainUpdatedText
@@ -22,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Train
-import androidx.compose.material3.Icon
+import LasTrack.duxtami.app.ui.glass.LastWaveIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,7 +71,7 @@ internal class MainMapTrainState {
 
 @Composable
 internal fun rememberMainMapTrains(enabled: Boolean): MainMapTrainState {
-    val state = remember(enabled) { MainMapTrainState() }
+    val state = remember { MainMapTrainState() }
     val repository = remember { TrainRepository() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(enabled, lifecycle, state.retry) {
@@ -143,6 +144,8 @@ private class MainTrainOverlay(view: MapView) : Overlay() {
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val icon = createReplayVehicleBitmap(ReplayVehicle.TRAIN, density)
+    private val liveIcon = createNetworkTrainBitmap(true, density)
+    private val estimatedIcon = createNetworkTrainBitmap(false, density)
     private val pixel = Point()
     private val location = GeoPoint(0.0, 0.0)
     private val trainRect = RectF()
@@ -154,6 +157,8 @@ private class MainTrainOverlay(view: MapView) : Overlay() {
         network = null
         selected = null
         icon.recycle()
+        liveIcon.recycle()
+        estimatedIcon.recycle()
     }
 
     override fun onDetach(mapView: MapView) {
@@ -191,8 +196,12 @@ private class MainTrainOverlay(view: MapView) : Overlay() {
                 canvas.rotate((train.bearing ?: 0.0).toFloat(), centerX, centerY)
                 canvas.drawBitmap(icon, null, trainRect, iconPaint)
                 canvas.restore()
+            } else if (zoom >= 9.0) {
+                val halfSize = 14f * density
+                trainRect.set(centerX - halfSize, centerY - halfSize, centerX + halfSize, centerY + halfSize)
+                canvas.drawBitmap(if (train.live) liveIcon else estimatedIcon, null, trainRect, iconPaint)
             } else {
-                val radius = (if (zoom >= 9.0) 5f else 3f) * density
+                val radius = 3.5f * density
                 dotPaint.color = if (train.live) Color.rgb(13, 172, 208) else Color.rgb(99, 108, 121)
                 canvas.drawCircle(centerX, centerY, radius + density, outlinePaint)
                 canvas.drawCircle(centerX, centerY, radius, dotPaint)
@@ -202,7 +211,7 @@ private class MainTrainOverlay(view: MapView) : Overlay() {
 }
 
 @Composable
-internal fun MainMapTrainStatus(state: MainMapTrainState) {
+internal fun MainMapTrainStatus(state: MainMapTrainState, onShowTrains: (() -> Unit)? = null) {
     val uriHandler = LocalUriHandler.current
     val selected = state.selected
     val observation = selected?.observedAt ?: state.network?.updatedAt
@@ -220,6 +229,7 @@ internal fun MainMapTrainStatus(state: MainMapTrainState) {
                     val title = selected?.let { train ->
                         listOfNotNull(train.number, train.station, train.nextStation).joinToString(" · ")
                     } ?: when {
+                        state.network?.trains?.isEmpty() == true -> "No running trains reported"
                         state.network != null -> "Live trains · ${state.network?.trains?.size}"
                         state.loading -> "Loading live trains…"
                         else -> "Live trains unavailable"
@@ -234,12 +244,18 @@ internal fun MainMapTrainStatus(state: MainMapTrainState) {
                     Text(
                         when {
                             detail.isNotEmpty() -> "$detail · $positionLabel"
+                            state.network == null && state.loading -> "Fetching the latest reported train positions"
+                            state.network == null -> "Check the connection and retry below"
+                            state.network?.trains?.isEmpty() == true -> "The provider has no positions to display right now"
                             state.network != null && (stale || state.error != null) -> "Last available positions · Tap a train"
                             else -> "Estimated between reports · Tap a train"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
                     )
+                }
+                if (onShowTrains != null && !state.network?.trains.isNullOrEmpty()) {
+                    TextButton(onClick = onShowTrains) { Text("Show") }
                 }
                 TextButton(onClick = { runCatching { uriHandler.openUri("https://loko.devh.in") } }) { Text("Loko") }
                 if (selected != null) IconButton(onClick = { state.selected = null }) {
@@ -253,6 +269,11 @@ internal fun MainMapTrainStatus(state: MainMapTrainState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Text(
+                "Train data by Loko",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             state.error?.let { message ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

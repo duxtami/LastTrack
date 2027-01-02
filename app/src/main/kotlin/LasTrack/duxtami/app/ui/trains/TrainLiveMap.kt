@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
+import LasTrack.duxtami.app.ui.glass.LastWaveIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +59,15 @@ internal fun TrainLiveMap(
     onSelect: (TrainSearchResult, LocalDate) -> Unit,
 ) {
     val settings by model.mapPreferences.collectAsStateWithLifecycle(initialValue = null)
-    val preferences = settings ?: return
+    val preferences = settings
+    if (preferences == null) {
+        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Text("Preparing train map…")
+        }
+        return
+    }
+    var satellite by rememberSaveable { mutableStateOf(true) }
     var setup by remember { mutableStateOf(false) }
     if (setup) MapboxSetupDialog(preferences, model::configureMapbox) { setup = false }
     val context = LocalContext.current
@@ -117,7 +129,8 @@ internal fun TrainLiveMap(
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MapboxLiveMap(
-                modifier = Modifier.fillMaxSize(), basemapId = IndependentSatelliteSources.MAPBOX_SATELLITE,
+                modifier = Modifier.fillMaxSize(),
+                basemapId = if (satellite) IndependentSatelliteSources.MAPBOX_SATELLITE else "mapbox_outdoors",
                 initialCamera = initial, preferences = preferences, geometry = null, autoFitRouteId = null,
                 pinnedRoutes = emptyList(), recordedPoints = emptyList(), recordedSegmentStarts = emptyList(),
                 currentLocation = null, parkedBike = null, nearbyPois = emptyList(), savedPlaces = emptyList(), selectedPlace = null,
@@ -130,6 +143,15 @@ internal fun TrainLiveMap(
                 },
             ) { view ->
                 TrainLayers(view, network.takeIf { journey == null }, viewport, route.orEmpty(), motion, picked)
+            }
+            FilledTonalIconButton(
+                onClick = { satellite = !satellite },
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            ) {
+                Icon(
+                    if (satellite) Icons.Filled.Map else Icons.Filled.SatelliteAlt,
+                    if (satellite) "Show street map" else "Show satellite imagery",
+                )
             }
             if (center != null) FilledTonalIconButton(
                 onClick = {

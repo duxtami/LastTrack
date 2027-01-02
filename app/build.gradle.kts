@@ -94,6 +94,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/myosm"))
     lint {
         disable += "NullSafeMutableLiveData"
         checkReleaseBuilds = false
@@ -102,6 +103,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature:explore"))
     implementation(project(":core:model"))
     implementation(project(":core:data"))
     implementation(project(":core:parser"))
@@ -110,6 +112,8 @@ dependencies {
     implementation(project(":map:arcgis"))
 
     implementation(libs.androidx.core.ktx)
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.fragment:fragment-compose:1.8.5")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -132,3 +136,16 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
 }
+
+val generateMyOsmAssets by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    commandLine("node", "tools/build-my-osm.mjs")
+    inputs.dir(rootProject.file("third_party/my-osm/upstream"))
+    inputs.dir(rootProject.file("third_party/my-osm/overrides"))
+    inputs.file(rootProject.file("tools/build-my-osm.mjs"))
+    inputs.file(rootProject.file("third_party/my-osm/UPSTREAM.json"))
+    inputs.file(project.file("src/main/res/font/google_sans_flex.ttf"))
+    outputs.dir(layout.buildDirectory.dir("generated/myosm/public"))
+}
+
+tasks.named("preBuild") { dependsOn(generateMyOsmAssets) }

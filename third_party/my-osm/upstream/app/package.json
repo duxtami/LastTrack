@@ -1,0 +1,39 @@
+{
+  "name": "my-osm",
+  "private": true,
+  "version": "0.1.0-alpha.145",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "build:dark-style": "node scripts/build-apple-dark-style.mjs",
+    "build:light-style": "node scripts/build-apple-light-style.mjs",
+    "build:icons": "node scripts/build-icons.mjs",
+    "build:car-data": "node scripts/build-car-data.mjs",
+    "build:search-data": "node scripts/build-search-data.mjs"
+  },
+  "dependencies": {
+    "@types/geojson": "^7946.0.16",
+    "lucide-react": "^1.46.0",
+    "mapillary-js": "^4.1.2",
+    "maplibre-gl": "^6.9.1",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "oxlint": "^1.83.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^5.0.0"
+  }
+}
